@@ -11,7 +11,9 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/williamthadd/api-auto-test/apps/api/internal/authn"
 	"github.com/williamthadd/api-auto-test/apps/api/internal/config"
+	"github.com/williamthadd/api-auto-test/apps/api/internal/service"
 )
 
 // Deps are the collaborators the router needs.
@@ -21,6 +23,10 @@ type Deps struct {
 	Checkers []Checker
 	// Workers is optional; when nil, worker availability is not reported.
 	Workers WorkerCounter
+	// Service and Authenticator enable the resource API. Without them only
+	// the health endpoints are mounted (used by tests of the middleware).
+	Service       *service.Service
+	Authenticator authn.Authenticator
 }
 
 // WorkerHeartbeatWindow is how recent a worker heartbeat must be to count as alive.
@@ -56,6 +62,11 @@ func NewRouter(d Deps) *gin.Engine {
 
 	v1 := r.Group("/api/v1")
 	v1.GET("/health", h.details)
+	if d.Service != nil && d.Authenticator != nil {
+		a := &api{svc: d.Service, authn: d.Authenticator, logger: d.Logger,
+			limiter: newUserLimiter(d.Config.RateLimitRPS, d.Config.RateLimitBurst)}
+		a.registerRoutes(v1)
+	}
 
 	r.NoRoute(func(c *gin.Context) {
 		writeError(c, http.StatusNotFound, "not_found", "route not found")

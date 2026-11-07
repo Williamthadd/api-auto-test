@@ -10,14 +10,18 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/williamthadd/api-auto-test/apps/api/internal/authn"
 	"github.com/williamthadd/api-auto-test/apps/api/internal/config"
 	"github.com/williamthadd/api-auto-test/apps/api/internal/database"
 	"github.com/williamthadd/api-auto-test/apps/api/internal/httpapi"
 	"github.com/williamthadd/api-auto-test/apps/api/internal/logging"
 	"github.com/williamthadd/api-auto-test/apps/api/internal/queue"
+	"github.com/williamthadd/api-auto-test/apps/api/internal/repository"
+	"github.com/williamthadd/api-auto-test/apps/api/internal/service"
 	"github.com/williamthadd/api-auto-test/apps/api/internal/version"
 )
 
@@ -37,6 +41,15 @@ func run() error {
 	slog.SetDefault(logger)
 	gin.SetMode(gin.ReleaseMode)
 
+	var authenticator authn.Authenticator
+	switch cfg.AuthMode {
+	case config.AuthModeDev:
+		authenticator = authn.Dev{}
+		logger.Warn("AUTH_MODE=dev: every request is authenticated as the local dev user")
+	default:
+		return fmt.Errorf("AUTH_MODE=%s is not implemented yet (planned for phase 8)", cfg.AuthMode)
+	}
+
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
@@ -52,6 +65,14 @@ func run() error {
 	}
 	defer func() { _ = rdb.Close() }()
 
+	svc := service.New(repository.NewStore(db), cfg.Keyring, cfg.Limits, logger)
+	if cfg.AuthMode == config.AuthModeDev {
+		if err := provisionDev(ctx, svc); err != nil {
+			// Not fatal: MySQL may still be starting; the first request retries user creation.
+			logger.Warn("dev provisioning failed; is MySQL migrated (`make migrate-up`)?", "error", err)
+		}
+	}
+
 	router := httpapi.NewRouter(httpapi.Deps{
 		Config: cfg,
 		Logger: logger,
@@ -59,7 +80,9 @@ func run() error {
 			{Name: "mysql", Check: db.PingContext},
 			{Name: "redis", Check: func(ctx context.Context) error { return rdb.Ping(ctx).Err() }},
 		},
-		Workers: queue.NewWorkerRegistry(rdb, ""),
+		Workers:       queue.NewWorkerRegistry(rdb, ""),
+		Service:       svc,
+		Authenticator: authenticator,
 	})
 	srv := httpapi.NewServer(cfg.HTTPAddr, router, logger)
 
@@ -86,4 +109,15 @@ func run() error {
 	}
 	logger.Info("stopped")
 	return nil
+}
+
+// provisionDev creates the dev user and its workspace if missing.
+func provisionDev(ctx context.Context, svc *service.Service) error {
+	pctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	user, err := svc.EnsureUser(pctx, authn.DevIdentity)
+	if err != nil {
+		return err
+	}
+	return svc.EnsureDevWorkspace(pctx, user)
 }

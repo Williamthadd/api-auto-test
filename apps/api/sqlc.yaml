@@ -1,0 +1,25 @@
+# sqlc: type-safe Go from SQL. Regenerate with `make sqlc` (CI checks it is up to date).
+# Schema = the golang-migrate files (sqlc ignores *.down.sql).
+version: "2"
+sql:
+  - engine: mysql
+    schema: migrations
+    queries: internal/repository/queries
+    gen:
+      go:
+        package: repository
+        out: internal/repository
+        output_db_file_name: db.gen.go
+        output_models_file_name: models.gen.go
+        output_files_suffix: .gen
+        emit_empty_slices: true
+        emit_enum_valid_method: true
+        emit_all_enum_values: true
+        overrides:
+          # database/sql cannot scan SQL NULL into json.RawMessage.
+          - db_type: json
+            nullable: true
+            go_type:
+              import: github.com/williamthadd/api-auto-test/apps/api/internal/repository/dbtypes
+              package: dbtypes
+              type: NullJSON

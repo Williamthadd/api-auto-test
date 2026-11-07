@@ -6,8 +6,8 @@ Work proceeds in the phases of PROMPT.md §10; after each phase: tests + lint gr
 
 ## Stack
 
-- **Backend** (`apps/api`): Go 1.27, Gin, MySQL 8.4 via `database/sql` + go-sql-driver (sqlc for
-  queries from phase 1), Redis (go-redis v9) for queue + pub/sub, `log/slog`, golang-migrate
+- **Backend** (`apps/api`): Go 1.27, Gin, MySQL 8.4 via `database/sql` + go-sql-driver, **sqlc**
+  for all queries, Redis (go-redis v9) for queue + pub/sub, `log/slog`, golang-migrate
   (migrations embedded in the binaries).
 - **Frontend** (`apps/web`): React 19 + TypeScript 6.0 (strict) + Vite 8, Tailwind CSS 4,
   Zustand, TanStack Query; Vitest + Testing Library. Monaco + uPlot/Recharts arrive in later phases.
@@ -21,7 +21,14 @@ apps/api/            Go module github.com/williamthadd/api-auto-test/apps/api
   cmd/api            HTTP API server
   cmd/worker         run executor (phase 0: heartbeat only)
   cmd/migrate        schema migrations CLI (embedded SQL)
-  internal/config    env config (12-factor), validation
+  cmd/admin          operator CLI: gen-key, key-status, rotate-keys
+  internal/config    env config (12-factor), validation, keyring construction
+  internal/domain    types + validation + errors; JSON tags are the API contract (docs/api.md)
+  internal/service   use cases: roles, transactions, encryption, audit
+  internal/repository  sqlc output (*.gen.go — never edit) + store.go (Tx, error helpers)
+    queries/         *.sql source for sqlc; dbtypes/ custom column types
+  internal/secrets   AES-256-GCM keyring (versioned, AAD-bound)
+  internal/authn     app authentication (dev mode; OIDC in phase 8)
   internal/httpapi   Gin router, middleware, handlers   (named httpapi, not http — see decisions)
   internal/database  MySQL open (safe DSN defaults) + migrator
   internal/queue     Redis client, worker registry (job queue in phase 2)
@@ -29,6 +36,7 @@ apps/api/            Go module github.com/williamthadd/api-auto-test/apps/api
   internal/testutil  integration-test helpers (fresh MySQL DB, Redis)
   internal/version   build metadata
   migrations/        NNNNNN_name.{up,down}.sql (embedded via migrations.go)
+  sqlc.yaml          sqlc config (schema = migrations/)
 apps/web/src/        api/ (fetch client + typed endpoints), components/, features/, store/, test/
 k6/engine/           fixed k6 engine scripts (phase 2)
 testbed/             Go module: local target server for integration tests (stdlib net/http)
@@ -37,8 +45,7 @@ scripts/             dev.sh (runs api+worker+web), with-env.sh (exports .env for
 docs/                architecture.md, security.md, decisions.md, licenses.md, reference/schema.sql
 ```
 
-Planned internal packages (create when needed, not before): `domain`, `service`, `repository`,
-`secrets`, `guard`, `runner`, `stream`.
+Planned internal packages (create when needed, not before): `guard`, `runner`, `stream`.
 
 ## Commands
 
@@ -51,6 +58,9 @@ Planned internal packages (create when needed, not before): `domain`, `service`,
 | `make fmt` | gofmt/goimports via golangci-lint + Prettier write |
 | `make migrate-up` / `migrate-down` / `migrate-version` | schema migrations (down = 1 step) |
 | `make migrate-create NAME=x` | new numbered migration pair |
+| `make sqlc` / `make sqlc-check` | regenerate repository code from `queries/*.sql` / verify it's current (part of `lint`) |
+| `make gen-key` / `key-status` / `rotate-keys` | encryption key management (docs/security.md) |
+| `make env` | create `.env`; generates `APP_ENCRYPTION_KEY` if unset (never prints it) |
 | `make infra-up` / `infra-down` / `infra-reset` | compose up (waits healthy) / down / down + delete volumes |
 | `make tools` | installs pinned golangci-lint into `./bin` |
 
@@ -63,10 +73,23 @@ MySQL 3307, Redis 6390. Vite proxies `/api` → API, so the browser sees one ori
   no global state in constructors (`gin.SetMode` only in `main`/`TestMain`); `slog` with key/value
   attrs, never `log.Printf`. Integration tests call `testutil.FreshMySQL(t)` / `testutil.Redis(t)`
   (they skip without env, fail if configured but unreachable). Each MySQL test gets its own DB.
-- **HTTP API**: versioned under `/api/v1`; errors use `{"error":{"code","message","requestId"}}`
-  (`writeError`); stable snake_case `code`s; JSON fields camelCase.
+- **HTTP API**: versioned under `/api/v1`, resources nested under `/workspaces/:workspaceId`; errors
+  use `{"error":{"code","message","requestId","fields"}}`; stable snake_case `code`s; JSON fields
+  camelCase; `PUT` = full replace; lists return `{"items": [...]}`. Document new endpoints in
+  `docs/api.md`. Handlers return `(status, body, error)` through `h.handle`; return domain errors
+  (`domain.NotFound`, `Invalid`, `Conflict`, `Forbidden`), never write ad-hoc error JSON.
+- **Data access**: add SQL to `internal/repository/queries/*.sql`, run `make sqlc`. Every query on
+  workspace data **must** filter by `workspace_id` (requests: via the collection subquery). The
+  service validates cross-entity ids against the actor's workspace. Use `Store.Tx` for multi-step
+  writes; audit inside the same transaction.
+- **Secrets**: encrypt via `Service.createSecret/updateSecret` (AAD = purpose + workspace). Never
+  put secret values in responses, logs, audit meta, errors or snapshots. Decrypting helpers
+  (`EnvironmentValues`, `AuthProfileSecretValues`, `DatasetContent`) are for the run pipeline only.
+- **Authorization**: every workspace-scoped service method takes a `domain.Actor` and calls
+  `a.Require(role)` for writes. Non-members get 404.
 - **Migrations**: never edit an applied migration — add a new pair. Every up has a down; numbering
-  is contiguous (enforced by a test). Base schema is `000001_init` (from docs/reference/schema.sql).
+  is contiguous (enforced by a test). Base schema is `000001_init` (from docs/reference/schema.sql);
+  `000002`/`000003` extend it. Nullable JSON columns map to `dbtypes.NullJSON`.
 - **Web**: strict TS (`noUncheckedIndexedAccess`, `erasableSyntaxOnly` — no enums/parameter
   properties); `import type` for types; server state in TanStack Query, client state in Zustand;
   API responses are `unknown` until validated by a type guard; accessible markup (labels, native

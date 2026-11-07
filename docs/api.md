@@ -1,0 +1,132 @@
+# HTTP API (v1)
+
+Base path: `/api/v1`. Every resource lives under a workspace:
+`/api/v1/workspaces/{workspaceId}/...`. Shapes are defined by the Go types in
+[`apps/api/internal/domain`](../apps/api/internal/domain), whose JSON tags are the contract.
+
+## Conventions
+
+- **Auth:** `AUTH_MODE=dev` authenticates every request as the local dev user. `oidc` (phase 8)
+  will expect a bearer JWT.
+- **Workspace access:** non-members get `404` for anything in the workspace.
+- **Roles:** writes need **editor**. Members, rename and audit log need **owner**. `/admin/*`
+  needs a global admin.
+- **JSON bodies:** `Content-Type: application/json` is required, and unknown fields are rejected
+  (`400 bad_request`).
+- **`PUT` replaces the whole resource.** Fields you leave out reset to their defaults, except the
+  write-only secrets described below.
+- **Lists** return `{"items": [...]}`. Create → `201`, update → `200`, delete → `204`.
+- **Errors** look like this:
+
+  ```json
+  {"error": {"code": "validation_failed", "message": "...", "requestId": "...",
+             "fields": [{"field": "headers[0].key", "message": "..."}]}}
+  ```
+
+  | Code | Status |
+  | --- | --- |
+  | `bad_request` | 400 |
+  | `validation_failed` | 400 |
+  | `unauthenticated` | 401 |
+  | `forbidden` | 403 |
+  | `not_found` | 404 |
+  | `conflict` | 409 |
+  | `body_too_large` | 413 |
+  | `unsupported_media_type` | 415 |
+  | `rate_limited` | 429 (with `Retry-After`) |
+  | `internal_error` | 500 |
+
+- **Secrets are write-only.** Responses carry `hasValue: true` and never the value.
+
+## Endpoints
+
+| Method & path | Role | Notes |
+| --- | --- | --- |
+| `GET /health` | public | dependency status (MySQL, Redis, workers) |
+| `GET /me` | any | the current user and their workspaces |
+| `GET /workspaces` · `POST /workspaces` | any | the creator becomes owner; default quotas are created |
+| `GET /workspaces/{w}` · `PUT` `{name}` | viewer · owner | |
+| `GET /workspaces/{w}/members` · `POST` `{email, role}` | viewer · owner | the user must have signed in once |
+| `PUT /workspaces/{w}/members/{userId}` `{role}` · `DELETE` | owner (or yourself, to leave) | the last owner is protected |
+| `GET /workspaces/{w}/quota` | viewer | |
+| `GET/POST /workspaces/{w}/allowlist` · `DELETE …/{id}` | viewer · editor | POST takes `{host, verifyMethod: dns_txt\|http_file}` |
+| `GET /workspaces/{w}/audit-logs?limit=&before=` | owner | newest first; `nextBefore` cursor |
+| `GET /workspaces/{w}/collections` | viewer | `{collections: [...], requests: [summary...]}` |
+| `POST /workspaces/{w}/collections` | editor | `{parentId?, name, authProfileId?, hooksScript?}` |
+| `GET/PUT/DELETE /workspaces/{w}/collections/{id}` | viewer/editor | DELETE cascades to children and requests |
+| `POST /workspaces/{w}/collections/{id}/move` | editor | `{parentId, position}`; cycles and depth > 16 are rejected |
+| `POST /workspaces/{w}/collections/{id}/duplicate` | editor | deep copy, placed after the original |
+| `POST /workspaces/{w}/requests` | editor | `{collectionId, ...RequestSpec}` |
+| `GET/PUT/DELETE /workspaces/{w}/requests/{id}` | viewer/editor | |
+| `POST /workspaces/{w}/requests/{id}/move` · `/duplicate` | editor | move takes `{collectionId, position}` |
+| `GET/POST /workspaces/{w}/environments` · `GET/PUT/DELETE …/{id}` | viewer/editor | PUT replaces the whole variable list |
+| `GET/POST /workspaces/{w}/auth-profiles` · `GET/PUT/DELETE …/{id}` | viewer/editor | DELETE returns 409 while the profile is in use |
+| `GET/POST /workspaces/{w}/load-profiles` · `GET/PUT/DELETE …/{id}` | viewer/editor | |
+| `GET/POST /workspaces/{w}/datasets` · `GET/DELETE …/{id}` | viewer/editor | POST is multipart: `file` (required), `name`, `format` |
+| `GET /workspaces/{w}/datasets/{id}/preview?limit=` | viewer | up to 100 rows (default 20) |
+| `PUT /admin/workspaces/{w}/quota` | admin | `{maxVus, maxDurationSec, maxConcurrentRuns, maxRunsPerDay}` |
+| `POST /admin/workspaces/{w}/allowlist/{id}/verify` | admin | manual verification |
+
+## Request definition (`RequestSpec`)
+
+```jsonc
+{
+  "name": "List users",
+  "protocol": "rest",                    // rest | graphql | websocket
+  "method": "POST",                      // REST only; GraphQL: POST (or GET via settings); WS: GET
+  "url": "{{baseUrl}}/users",            // absolute http(s)/ws(s) URL, or templated
+  "queryParams": [{"key": "page", "value": "{{page}}", "enabled": true}],
+  "headers": [{"key": "X-Trace", "value": "{{$uuid}}", "enabled": true}],
+  "cookies": [],
+  "bodyType": "json",                    // none | json | raw | form_urlencoded | multipart | binary (base64)
+  "body": "{\"name\": \"{{name}}\"}",
+  "form": [{"key": "f", "type": "file", "fileName": "a.png", "contentBase64": "...", "enabled": true}],
+  "graphql": {"query": "...", "variables": "{}", "operationName": ""},
+  "ws": {"subprotocols": [], "sessionMode": "steps", "steps": [{"type": "send", "payloadType": "json", "payload": "{}"}]},
+  "checks": [{"type": "status_in", "statuses": [200]}],  // status_range, response_time_lt, body_contains, jsonpath_equals, graphql_no_errors
+  "settings": {"timeoutMs": 30000, "followRedirects": true, "maxRedirects": 10, "graphqlMethod": "POST"},
+  "insecureSkipTlsVerify": false,
+  "authMode": "inherit",                 // inherit | none | profile
+  "authProfileId": null,
+  "hooksScript": null                    // null = inherit from the nearest collection
+}
+```
+
+## Auth profiles
+
+`{name, type, config, secrets}`. `config` holds only the non-secret settings for the type. In
+`secrets`, a string sets a value, `null` deletes it, and an absent key keeps it.
+
+| Type | config | secrets |
+| --- | --- | --- |
+| `none` | — | — |
+| `bearer` | `prefix` (Bearer), `headerName` (Authorization) | `token`* |
+| `basic`, `digest` | `username`* | `password`* |
+| `api_key` | `in` (header\|query), `name`* | `value`* |
+| `oauth2_client_credentials` | `tokenUrl`*, `clientId`*, `scope`, `audience`, `clientAuth` (body\|basic) | `clientSecret`* |
+| `oauth2_password` | the above, plus `username`* | `password`*, `clientSecret` |
+| `login_flow` | `request{method,url,headers,bodyType,body}`, `extract{from: json\|header\|cookie, path\|name}`, `apply{as: bearer\|header\|cookie, name, prefix}`, `scope` (once\|per-vu), `ttlSeconds` | any names; referenced as `{{$auth.<name>}}` |
+| `cookie_session` | `login?` (same shape as `request` above) | any names |
+
+\* required
+
+## Load profiles
+
+`{name, kind: load|stress|spike|soak|custom, spec, thresholds}`.
+
+**`spec.executor`** decides which fields are used:
+
+| Executor | Fields |
+| --- | --- |
+| `constant-vus` | `vus`, `durationSec` |
+| `ramping-vus` | `startVus`, `stages[{durationSec, target}]` |
+| `constant-arrival-rate` | `rate`, `timeUnitSec`, `durationSec`, `preAllocatedVus`, `maxVus` |
+| `ramping-arrival-rate` | `startRate`, `timeUnitSec`, `stages`, `preAllocatedVus`, `maxVus` |
+| `per-vu-iterations` · `shared-iterations` | `vus`, `iterations`, `maxDurationSec` |
+
+Every spec also takes `thinkTime{minMs, maxMs}` and `gracefulStopSec`. Fields that don't belong to
+the chosen executor are dropped on save.
+
+**Thresholds** look like `{metric, stat, op, value, abortOnFail}`. For example
+`{"metric": "http_req_duration", "stat": "p(95)", "op": "<", "value": 500}` becomes the k6
+expression `p(95)<500`.

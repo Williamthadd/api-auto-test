@@ -76,3 +76,124 @@ Node ^22.12, ^24 or >=26.
 
 **D17. k6 is not installed yet.** Phase 2 installs it, reads `k6 version` and its docs, and records
 the WebSocket module choice (`k6/websockets` vs `k6/experimental/websockets` vs `k6/ws`) here.
+
+## Phase 1 — Data layer and core CRUD (2026-11-07)
+
+**D18. Resources are nested under `/api/v1/workspaces/:workspaceId/...`.** Membership is resolved
+once per request; non-members get **404**, never 403, so workspace ids cannot be probed. Flat paths
+in the spec sketch (`POST /requests/:id/send`) become `/workspaces/:wid/requests/:id/send`.
+Operator-only actions live under `/api/v1/admin/...`.
+
+**D19. Layers: `domain` → `repository` (sqlc) → `service` → `httpapi`.**
+- `domain` holds types, validation and errors. Its JSON tags are the API shapes, so there is no
+  parallel DTO layer. Secret-bearing inputs are separate types with write-only semantics.
+- `service` does authorization (roles), transactions, encryption and auditing.
+- Handlers only decode, call and encode.
+
+**D20. Scoping is enforced in SQL.** Every query on workspace data filters by `workspace_id`.
+Requests are filtered through a subquery on their collection. Foreign keys don't scope, so the
+service checks every cross-entity reference (auth profile, parent collection, target collection)
+belongs to the actor's workspace.
+
+**D21. Schema extensions are new migrations (`000002`, `000003`), not edits to `000001`.**
+- `users.is_admin`
+- `updated_at` on workspaces, secrets and environments
+- an `auth_profile_secrets` join table (replaces `auth_profiles.secret_id`, data migrated)
+- request columns `protocol`, `graphql_*`, `ws_config`, `checks`, `settings`, `cookies`,
+  `insecure_skip_tls`, `hooks_script`, plus the `binary` body type
+- `collections.hooks_script`
+- `load_profiles.k6_options` renamed to `spec`; `think_time_ms` moves into the spec
+- `datasets` plus `dataset_contents` (encrypted)
+- `runs.kind`, `dataset_id`, `dataset_strategy`, `log_lines_dropped`, and a bounded `run_logs`
+  table
+
+`run_metrics` gets its extra columns in phase 2, together with the aggregator that fills them.
+
+**D22. Load profiles store a validated `LoadSpec`, never raw k6 options.** Raw options include
+fields like `hosts` (DNS overrides) that would bypass the target guard. Thresholds are structured:
+the metric comes from an allowlist, the stat must fit the metric type, and the operator is one of
+`< <= > >=`. They're rendered to k6 syntax only from these validated parts.
+
+**D23. Encryption at rest.** AES-256-GCM with a versioned keyring:
+- `APP_ENCRYPTION_KEY` (+ `_VERSION`) is the current key; `APP_ENCRYPTION_PREVIOUS_KEYS` holds
+  old keys during rotation.
+- The AAD is purpose + workspace id, so ciphertext can't be moved between workspaces or purposes.
+- `admin rotate-keys` re-encrypts all rows; `admin key-status` shows when an old key can be
+  retired.
+- Secret values are capped at 4000 bytes (the `VARBINARY(4096)` column).
+- Dataset files are encrypted the same way, because they often hold per-VU credentials.
+
+**D24. Secret write semantics.**
+- *Environment variables:* a secret sent without `value` keeps the stored one. A new secret must
+  have a value. Turning a secret into a plain variable deletes the stored secret.
+- *Auth profiles:* in `secrets`, a string sets the value, `null` deletes it, and an absent key
+  keeps it. Changing the type drops secrets the new type doesn't define. Required secrets (e.g.
+  bearer `token`) are enforced.
+- Every secret change is audited, by key name only.
+
+**D25. Deleting an auth profile that's still in use returns 409.** Silently falling back to "no
+auth" would turn a load test into unauthenticated traffic.
+
+**D26. Roles.**
+- *viewer:* read-only.
+- *editor:* all content, plus adding and removing allowlist hosts.
+- *owner:* rename the workspace, manage members, read the audit log.
+- *Global admin* (`users.is_admin`): change quotas and verify allowlist hosts manually. An admin
+  needn't be a member.
+- The last owner can't leave or be demoted.
+
+**D27. Dev auth.** `AUTH_MODE=dev` authenticates every request as `dev-user` / `dev@localhost`
+(an admin). The API provisions that user and a "Dev Workspace" at startup. Config rejects dev mode
+when `APP_ENV=production`. `oidc` is accepted by config, but the API refuses to start with it
+until phase 8. Users are created on first sight (just-in-time) from the identity's `sub`.
+
+**D28. Allowlist.** Hosts are normalized: lowercase, IDNA punycode, no scheme, port, path or
+wildcard. IP literals are allowed. The verify token is 16 random bytes, hex encoded. DNS-TXT and
+HTTP-file verification come in phase 2: the HTTP fetch must go through the target guard. Admin
+manual verification works now.
+
+**D29. Request model details.**
+- `settings` fields left out get their defaults.
+- Multipart files are inlined as base64 (they're small). Binary bodies are base64 too.
+- Cookies are their own list.
+- GraphQL requests always use POST unless `settings.graphqlMethod` is `GET`.
+- The WebSocket step model (send/expect/wait/ping/close, steps or hold mode) is defined and
+  validated now; phase 7 may refine it.
+- JSONPath supports the subset `$.a[0]['b']`, which the engine will implement.
+
+**D30. HTTP conventions.**
+- JSON endpoints require `Content-Type: application/json`, which also forces a CORS preflight for
+  cross-site callers. Unknown fields are rejected.
+- `PUT` replaces the whole resource. Move and duplicate are `POST` actions.
+- Lists return `{"items": [...]}`.
+- The collections tree comes back as flat `collections` plus request summaries; the client builds
+  the tree.
+- Malformed path ids return 404.
+
+**D31. Rate limiting is an in-memory token bucket per user** (default 20 req/s, burst 60) with
+`Retry-After`. It becomes a Redis bucket once the API runs as several instances.
+
+**D32. The MySQL connection uses `clientFoundRows=true`.** An `UPDATE` that writes identical
+values then counts as a matched row, so it isn't mistaken for a missing one (which would be a
+false 404).
+
+**D33. Nullable JSON columns use `dbtypes.NullJSON`** (a sqlc override), because `database/sql`
+can't scan SQL NULL into `json.RawMessage`.
+
+**D34. Hooks inheritance.** A request whose `hooksScript` is NULL inherits the script of its
+nearest ancestor collection. Phase 5 settles the exact merge rules.
+
+**D35. API behavior is tested over HTTP against a fresh MySQL database per test**, in parallel.
+Domain rules have table-driven unit tests.
+
+**D36. Audit actions so far:**
+- `secret.create`, `secret.update`, `secret.delete`
+- `allowlist.add`, `allowlist.remove`, `allowlist.verify`
+- `quota.update`
+- `member.add`, `member.update`, `member.remove`
+- `workspace.create`
+- `auth_profile.write`, `auth_profile.delete`
+- `dataset.upload`, `dataset.delete`
+
+Meta holds ids, keys and names, never values. `audit_logs` has no foreign keys, so history
+survives deletions. `run.start` and `run.abort` arrive in phase 2.

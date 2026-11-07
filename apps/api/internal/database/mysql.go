@@ -21,6 +21,9 @@ func ParseDSN(dsn string) (*mysql.Config, error) {
 	cfg.ParseTime = true
 	cfg.Loc = time.UTC
 	cfg.MultiStatements = false
+	// Report matched (not changed) rows so an UPDATE that sets identical values
+	// is not mistaken for a missing row.
+	cfg.ClientFoundRows = true
 	// Charset is a driver option (SET NAMES), not a session variable.
 	if err := cfg.Apply(mysql.Charset("utf8mb4", "utf8mb4_0900_ai_ci")); err != nil {
 		return nil, fmt.Errorf("apply MySQL charset: %w", err)

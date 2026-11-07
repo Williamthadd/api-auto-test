@@ -44,16 +44,25 @@
 A single **Send** (debug) uses the same engine with 1 VU × 1 iteration, so auth, variables and hooks
 behave identically.
 
-## Current state (phase 0)
+## Code layers (API)
+
+```
+httpapi   decode → call service → encode; auth & workspace middleware; error mapping
+service   roles, validation calls, transactions, encryption, audit (one method per use case)
+domain    types + validation + errors; JSON tags = API shapes (docs/api.md)
+repository  sqlc-generated queries (queries/*.sql) + Store.Tx; every query scoped by workspace_id
+```
+
+## Current state (phase 1)
 
 | Piece | Status |
 | --- | --- |
-| API | config, structured logging, middleware (request id, access log, recovery, secure headers, CORS, body limit), `/healthz`, `/readyz`, `/api/v1/health` |
-| Worker | connects to Redis, heartbeats every 5 s, deregisters on shutdown. No job processing yet |
-| Migrations | `000001_init` (base schema), embedded; `cmd/migrate` CLI |
-| Web | app shell, system-status panel (polls health), light/dark/system theme |
-| Testbed | `/healthz`, `/echo` (any method / sub-path) |
-| CI | GitHub Actions: Go lint + unit + integration tests (MySQL/Redis services); web lint + typecheck + test + build |
+| API | everything from phase 0, plus dev auth, workspaces and members, quotas, allowlist, audit log, CRUD for collections, requests, environments, auth profiles, load profiles and datasets ([api.md](api.md)) |
+| Secrets | AES-256-GCM keyring with rotation (`cmd/admin`); write-only over HTTP |
+| Worker | heartbeat only. Job processing arrives in phase 2 |
+| Migrations | `000001_init` (base), `000002_extend_core`, `000003_datasets_runs` |
+| Web | phase 0 shell (system status). The request editor arrives in phase 3 |
+| Testbed | `/healthz`, `/echo` |
 
 ## Runner abstraction (phase 2+)
 

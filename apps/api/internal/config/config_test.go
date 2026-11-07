@@ -18,6 +18,8 @@ func lookupFrom(m map[string]string) LookupFunc {
 const (
 	testDSN   = "user:pass@tcp(127.0.0.1:3307)/aat"
 	testRedis = "redis://127.0.0.1:6390/0"
+	// 32 zero bytes; test-only.
+	testKey = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
 )
 
 func TestFromLookup(t *testing.T) {
@@ -29,7 +31,7 @@ func TestFromLookup(t *testing.T) {
 	}{
 		{
 			name: "development defaults",
-			env:  map[string]string{"MYSQL_DSN": testDSN, "REDIS_URL": testRedis},
+			env:  map[string]string{"MYSQL_DSN": testDSN, "REDIS_URL": testRedis, "APP_ENCRYPTION_KEY": testKey},
 			check: func(t *testing.T, c Config) {
 				if c.Env != EnvDevelopment || c.IsProduction() {
 					t.Errorf("Env = %q, want development", c.Env)
@@ -54,7 +56,7 @@ func TestFromLookup(t *testing.T) {
 		},
 		{
 			name: "production defaults are locked down",
-			env:  map[string]string{"APP_ENV": "Production", "MYSQL_DSN": testDSN, "REDIS_URL": testRedis},
+			env:  map[string]string{"APP_ENV": "Production", "MYSQL_DSN": testDSN, "REDIS_URL": testRedis, "APP_ENCRYPTION_KEY": testKey},
 			check: func(t *testing.T, c Config) {
 				if !c.IsProduction() {
 					t.Fatalf("Env = %q, want production", c.Env)
@@ -72,6 +74,7 @@ func TestFromLookup(t *testing.T) {
 			env: map[string]string{
 				"MYSQL_DSN":              "  " + testDSN + " ",
 				"REDIS_URL":              testRedis,
+				"APP_ENCRYPTION_KEY":     testKey,
 				"HTTP_ADDR":              ":9999",
 				"LOG_LEVEL":              "DEBUG",
 				"LOG_FORMAT":             "JSON",
@@ -96,6 +99,54 @@ func TestFromLookup(t *testing.T) {
 			},
 		},
 		{
+			name: "keyring, auth mode, limits and rate limit",
+			env: map[string]string{
+				"MYSQL_DSN": testDSN, "REDIS_URL": testRedis,
+				"APP_ENCRYPTION_KEY":           "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=",
+				"APP_ENCRYPTION_KEY_VERSION":   "2",
+				"APP_ENCRYPTION_PREVIOUS_KEYS": "1:" + testKey,
+				"MAX_DATASET_BYTES":            "1048576",
+				"RATE_LIMIT_RPS":               "5",
+				"RATE_LIMIT_BURST":             "10",
+			},
+			check: func(t *testing.T, c Config) {
+				if c.Keyring == nil || c.Keyring.CurrentVersion() != 2 {
+					t.Fatalf("keyring = %+v", c.Keyring)
+				}
+				if c.AuthMode != AuthModeDev || c.Limits.MaxDatasetBytes != 1<<20 || c.Limits.MaxScriptBytes != 256<<10 {
+					t.Errorf("auth=%s limits=%+v", c.AuthMode, c.Limits)
+				}
+				if c.RateLimitRPS != 5 || c.RateLimitBurst != 10 {
+					t.Errorf("rate = %v/%d", c.RateLimitRPS, c.RateLimitBurst)
+				}
+			},
+		},
+		{
+			name:    "dev auth refused in production",
+			env:     map[string]string{"APP_ENV": "production", "AUTH_MODE": "dev", "MYSQL_DSN": testDSN, "REDIS_URL": testRedis, "APP_ENCRYPTION_KEY": testKey},
+			wantErr: []string{"AUTH_MODE: dev mode is not allowed"},
+		},
+		{
+			name:    "unknown auth mode",
+			env:     map[string]string{"AUTH_MODE": "magic", "MYSQL_DSN": testDSN, "REDIS_URL": testRedis, "APP_ENCRYPTION_KEY": testKey},
+			wantErr: []string{"AUTH_MODE"},
+		},
+		{
+			name:    "missing encryption key",
+			env:     map[string]string{"MYSQL_DSN": testDSN, "REDIS_URL": testRedis},
+			wantErr: []string{"APP_ENCRYPTION_KEY: required"},
+		},
+		{
+			name:    "short encryption key",
+			env:     map[string]string{"MYSQL_DSN": testDSN, "REDIS_URL": testRedis, "APP_ENCRYPTION_KEY": "c2hvcnQ="},
+			wantErr: []string{"APP_ENCRYPTION_KEY", "32 bytes"},
+		},
+		{
+			name:    "limits above maximum",
+			env:     map[string]string{"MYSQL_DSN": testDSN, "REDIS_URL": testRedis, "APP_ENCRYPTION_KEY": testKey, "MAX_DATASET_BYTES": "999999999", "RATE_LIMIT_RPS": "0"},
+			wantErr: []string{"MAX_DATASET_BYTES", "RATE_LIMIT_RPS"},
+		},
+		{
 			name:    "missing DSN",
 			env:     map[string]string{},
 			wantErr: []string{"MYSQL_DSN: required", "REDIS_URL: required"},
@@ -113,22 +164,22 @@ func TestFromLookup(t *testing.T) {
 		},
 		{
 			name:    "wildcard origin rejected",
-			env:     map[string]string{"MYSQL_DSN": testDSN, "REDIS_URL": testRedis, "CORS_ALLOWED_ORIGINS": "*"},
+			env:     map[string]string{"MYSQL_DSN": testDSN, "REDIS_URL": testRedis, "APP_ENCRYPTION_KEY": testKey, "CORS_ALLOWED_ORIGINS": "*"},
 			wantErr: []string{"CORS_ALLOWED_ORIGINS"},
 		},
 		{
 			name:    "subdomain wildcard rejected",
-			env:     map[string]string{"MYSQL_DSN": testDSN, "REDIS_URL": testRedis, "CORS_ALLOWED_ORIGINS": "https://*.example.com"},
+			env:     map[string]string{"MYSQL_DSN": testDSN, "REDIS_URL": testRedis, "APP_ENCRYPTION_KEY": testKey, "CORS_ALLOWED_ORIGINS": "https://*.example.com"},
 			wantErr: []string{"CORS_ALLOWED_ORIGINS"},
 		},
 		{
 			name:    "origin with path rejected",
-			env:     map[string]string{"MYSQL_DSN": testDSN, "REDIS_URL": testRedis, "CORS_ALLOWED_ORIGINS": "https://example.com/app"},
+			env:     map[string]string{"MYSQL_DSN": testDSN, "REDIS_URL": testRedis, "APP_ENCRYPTION_KEY": testKey, "CORS_ALLOWED_ORIGINS": "https://example.com/app"},
 			wantErr: []string{"CORS_ALLOWED_ORIGINS"},
 		},
 		{
 			name:    "non-http scheme rejected",
-			env:     map[string]string{"MYSQL_DSN": testDSN, "REDIS_URL": testRedis, "CORS_ALLOWED_ORIGINS": "ftp://example.com"},
+			env:     map[string]string{"MYSQL_DSN": testDSN, "REDIS_URL": testRedis, "APP_ENCRYPTION_KEY": testKey, "CORS_ALLOWED_ORIGINS": "ftp://example.com"},
 			wantErr: []string{"CORS_ALLOWED_ORIGINS"},
 		},
 	}
@@ -157,8 +208,9 @@ func TestFromLookup(t *testing.T) {
 
 func TestLogValueOmitsConnectionStrings(t *testing.T) {
 	cfg, err := FromLookup(lookupFrom(map[string]string{
-		"MYSQL_DSN": "user:super-secret@tcp(db:3306)/aat",
-		"REDIS_URL": "redis://:redis-secret@cache:6379/0",
+		"MYSQL_DSN":          "user:super-secret@tcp(db:3306)/aat",
+		"REDIS_URL":          "redis://:redis-secret@cache:6379/0",
+		"APP_ENCRYPTION_KEY": testKey,
 	}))
 	if err != nil {
 		t.Fatal(err)
@@ -166,7 +218,7 @@ func TestLogValueOmitsConnectionStrings(t *testing.T) {
 	var sb strings.Builder
 	slog.New(slog.NewTextHandler(&sb, nil)).Info("config", "config", cfg)
 	out := sb.String()
-	for _, secret := range []string{"super-secret", "redis-secret"} {
+	for _, secret := range []string{"super-secret", "redis-secret", testKey} {
 		if strings.Contains(out, secret) {
 			t.Errorf("log output leaks %q: %s", secret, out)
 		}

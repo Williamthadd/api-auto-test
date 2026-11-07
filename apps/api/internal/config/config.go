@@ -9,11 +9,15 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"net/url"
 	"os"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/williamthadd/api-auto-test/apps/api/internal/domain"
+	"github.com/williamthadd/api-auto-test/apps/api/internal/secrets"
 )
 
 // Env is the deployment environment. It selects secure defaults.
@@ -23,6 +27,12 @@ type Env string
 const (
 	EnvDevelopment Env = "development"
 	EnvProduction  Env = "production"
+)
+
+// Authentication modes for the app itself.
+const (
+	AuthModeDev  = "dev"  // fixed local user and workspace; refused in production
+	AuthModeOIDC = "oidc" // JWTs from an OIDC provider (phase 8)
 )
 
 // Log output formats.
@@ -42,6 +52,14 @@ type Config struct {
 	CORSAllowedOrigins  []string
 	MaxRequestBodyBytes int64
 	ShutdownTimeout     time.Duration
+	AuthMode            string
+	// Keyring encrypts secrets and dataset contents at rest. Key material is
+	// never logged.
+	Keyring *secrets.Keyring
+	Limits  domain.Limits
+	// RateLimitRPS / RateLimitBurst bound API requests per user.
+	RateLimitRPS   float64
+	RateLimitBurst int
 }
 
 // IsProduction reports whether the process runs with production defaults.
@@ -57,7 +75,19 @@ func (c Config) LogValue() slog.Value {
 		slog.String("log_format", c.LogFormat),
 		slog.Any("cors_allowed_origins", c.CORSAllowedOrigins),
 		slog.Int64("max_request_body_bytes", c.MaxRequestBodyBytes),
+		slog.String("auth_mode", c.AuthMode),
+		slog.Int("encryption_key_version", int(c.keyVersion())),
+		slog.Int("max_dataset_bytes", c.Limits.MaxDatasetBytes),
+		slog.Int("max_script_bytes", c.Limits.MaxScriptBytes),
+		slog.Float64("rate_limit_rps", c.RateLimitRPS),
 	)
+}
+
+func (c Config) keyVersion() uint16 {
+	if c.Keyring == nil {
+		return 0
+	}
+	return c.Keyring.CurrentVersion()
 }
 
 // Load reads configuration from the process environment.
@@ -131,6 +161,68 @@ func FromLookup(lookup LookupFunc) (Config, error) {
 	if err != nil {
 		errs = append(errs, err)
 	}
+
+	cfg.AuthMode = strings.ToLower(orDefault(get("AUTH_MODE"), pick(prod, AuthModeOIDC, AuthModeDev)))
+	switch {
+	case cfg.AuthMode == AuthModeDev && prod:
+		errs = append(errs, errors.New("AUTH_MODE: dev mode is not allowed when APP_ENV=production"))
+	case cfg.AuthMode != AuthModeDev && cfg.AuthMode != AuthModeOIDC:
+		errs = append(errs, fmt.Errorf("AUTH_MODE: must be %q or %q, got %q", AuthModeDev, AuthModeOIDC, cfg.AuthMode))
+	}
+
+	var keyVersion uint16
+	if kv, err := parsePositiveInt(get("APP_ENCRYPTION_KEY_VERSION"), "APP_ENCRYPTION_KEY_VERSION", 1); err != nil {
+		errs = append(errs, err)
+	} else if kv > math.MaxUint16 {
+		errs = append(errs, fmt.Errorf("APP_ENCRYPTION_KEY_VERSION: must be at most %d", math.MaxUint16))
+	} else {
+		keyVersion = uint16(kv) //nolint:gosec // bounded by the check above
+	}
+	if key := get("APP_ENCRYPTION_KEY"); keyVersion == 0 {
+		// version invalid; already reported
+	} else if key == "" {
+		errs = append(errs, errors.New("APP_ENCRYPTION_KEY: required; generate one with `openssl rand -base64 32` (`make env` does this)"))
+	} else if kr, kerr := secrets.ParseKeyring(key, keyVersion, get("APP_ENCRYPTION_PREVIOUS_KEYS")); kerr != nil {
+		errs = append(errs, fmt.Errorf("APP_ENCRYPTION_KEY / APP_ENCRYPTION_PREVIOUS_KEYS: %w", kerr))
+	} else {
+		cfg.Keyring = kr
+	}
+
+	cfg.Limits = domain.DefaultLimits()
+	for _, l := range []struct {
+		name string
+		dst  *int
+		max  int64
+	}{
+		{"MAX_DATASET_BYTES", &cfg.Limits.MaxDatasetBytes, 16<<20 - 1024}, // MEDIUMBLOB minus GCM overhead margin
+		{"MAX_SCRIPT_BYTES", &cfg.Limits.MaxScriptBytes, 4 << 20},
+		{"MAX_STORED_BODY_BYTES", &cfg.Limits.MaxStoredBodyBytes, 8 << 20},
+		{"MAX_WS_PAYLOAD_BYTES", &cfg.Limits.MaxWSPayloadBytes, 4 << 20},
+	} {
+		n, err := parsePositiveInt(get(l.name), l.name, int64(*l.dst))
+		if err == nil && n > l.max {
+			err = fmt.Errorf("%s: must be at most %d", l.name, l.max)
+		}
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		*l.dst = int(n)
+	}
+
+	rps, err := parsePositiveInt(get("RATE_LIMIT_RPS"), "RATE_LIMIT_RPS", 20)
+	if err != nil {
+		errs = append(errs, err)
+	}
+	cfg.RateLimitRPS = float64(rps)
+	burst, err := parsePositiveInt(get("RATE_LIMIT_BURST"), "RATE_LIMIT_BURST", 60)
+	if err == nil && burst > 100_000 {
+		err = errors.New("RATE_LIMIT_BURST: must be at most 100000")
+	}
+	if err != nil {
+		errs = append(errs, err)
+	}
+	cfg.RateLimitBurst = int(burst)
 
 	if len(errs) > 0 {
 		return Config{}, fmt.Errorf("invalid configuration: %w", errors.Join(errs...))

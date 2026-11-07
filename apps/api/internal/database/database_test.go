@@ -145,9 +145,10 @@ func TestMigrationsUpDownIntegration(t *testing.T) {
 	t.Cleanup(func() { _ = db.Close() })
 
 	wantTables := []string{
-		"audit_logs", "auth_profiles", "collections", "environment_variables", "environments",
-		"load_profiles", "requests", "run_metrics", "run_summaries", "runs", "schema_migrations",
-		"secrets", "target_allowlist", "users", "workspace_members", "workspace_quotas", "workspaces",
+		"audit_logs", "auth_profile_secrets", "auth_profiles", "collections", "dataset_contents",
+		"datasets", "environment_variables", "environments", "load_profiles", "requests", "run_logs",
+		"run_metrics", "run_summaries", "runs", "schema_migrations", "secrets", "target_allowlist",
+		"users", "workspace_members", "workspace_quotas", "workspaces",
 	}
 
 	// Run the full cycle twice: down must leave the DB clean enough to re-apply.

@@ -1,19 +1,41 @@
 package main
 
 import (
+	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
+
+	"github.com/williamthadd/api-auto-test/apps/api/migrations"
 )
+
+func fileExists(p string) bool {
+	_, err := os.Stat(p)
+	return err == nil
+}
 
 func TestCreate(t *testing.T) {
 	dir := t.TempDir()
 
+	// The first new pair follows the highest embedded migration.
+	entries, err := fs.ReadDir(migrations.FS, ".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	highest := 0
+	for _, e := range entries {
+		if v, err := strconv.Atoi(e.Name()[:6]); err == nil {
+			highest = max(highest, v)
+		}
+	}
+
 	if err := create(dir, "add_things"); err != nil {
 		t.Fatal(err)
 	}
-	// 000001 is embedded, so the first new pair is 000002.
-	for _, f := range []string{"000002_add_things.up.sql", "000002_add_things.down.sql"} {
+	for _, suffix := range []string{".up.sql", ".down.sql"} {
+		f := fmt.Sprintf("%06d_add_things%s", highest+1, suffix)
 		if _, err := os.Stat(filepath.Join(dir, f)); err != nil {
 			t.Errorf("expected %s: %v", f, err)
 		}
@@ -22,8 +44,8 @@ func TestCreate(t *testing.T) {
 	if err := create(dir, "more"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(filepath.Join(dir, "000003_more.up.sql")); err != nil {
-		t.Errorf("expected 000003_more.up.sql: %v", err)
+	if f := fmt.Sprintf("%06d_more.up.sql", highest+2); !fileExists(filepath.Join(dir, f)) {
+		t.Errorf("expected %s", f)
 	}
 
 	for _, bad := range []string{"", "Has-Caps", "../escape", "spa ce"} {

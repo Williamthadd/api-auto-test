@@ -3,8 +3,10 @@
 Design API requests Postman-style (REST, GraphQL, WebSocket) and run **load, stress, spike and soak
 tests** against them with [k6](https://k6.io). Self-hostable: Go API + worker, React UI, MySQL, Redis.
 
-> Status: **phase 0 (scaffold)**. The stack runs end to end and the UI shows live system health.
-> Request editing and test runs arrive in later phases (see [docs/PROMPT.md](docs/PROMPT.md) §10).
+> Status: **phase 1 (data layer)**. The REST API supports workspaces, members, collections, requests
+> (REST, GraphQL and WebSocket definitions), environments with encrypted secrets, auth profiles,
+> load profiles, datasets, quotas, the target allowlist and an audit log ([docs/api.md](docs/api.md)).
+> The request editor UI and test runs arrive in later phases (see [docs/PROMPT.md](docs/PROMPT.md) §10).
 
 ## Prerequisites
 
@@ -20,9 +22,15 @@ tests** against them with [k6](https://k6.io). Self-hostable: Go API + worker, R
 make dev
 ```
 
-This creates `.env` from `.env.example` if needed, installs web dependencies, starts MySQL, Redis
-and the testbed in Docker, applies migrations, builds the Go binaries, then runs the API, worker and
-Vite dev server together. Ctrl-C stops all of them.
+This creates `.env` from `.env.example` if needed (and generates a local `APP_ENCRYPTION_KEY`),
+installs web dependencies, starts MySQL, Redis and the testbed in Docker, applies migrations, builds
+the Go binaries, then runs the API, worker and Vite dev server together. Ctrl-C stops all of them.
+In dev mode every request is authenticated as a local user who owns a "Dev Workspace". Try:
+
+```sh
+curl -s http://127.0.0.1:8088/api/v1/me
+curl -s http://127.0.0.1:8088/api/v1/workspaces/1/collections
+```
 
 | URL | What |
 | --- | --- |
@@ -42,6 +50,8 @@ make lint              # golangci-lint, ESLint, Prettier, tsc
 make fmt               # auto-format
 make migrate-up        # apply migrations   (migrate-down: roll back one)
 make infra-down        # stop containers    (infra-reset: also delete DB volume)
+make sqlc              # regenerate repository code after editing queries/*.sql
+make rotate-keys       # re-encrypt secrets after changing APP_ENCRYPTION_KEY (docs/security.md)
 ```
 
 ## Repository layout
@@ -55,7 +65,8 @@ deploy       docker compose + Dockerfiles
 docs         architecture, security, decisions, licenses, spec
 ```
 
-See [docs/architecture.md](docs/architecture.md) for how a run flows through the system,
+See [docs/api.md](docs/api.md) for the HTTP API,
+[docs/architecture.md](docs/architecture.md) for how a run flows through the system,
 [docs/security.md](docs/security.md) for the security model, and
 [docs/decisions.md](docs/decisions.md) for the choices made along the way.
 
