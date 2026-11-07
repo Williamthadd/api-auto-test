@@ -1,0 +1,174 @@
+package config
+
+import (
+	"log/slog"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+)
+
+func lookupFrom(m map[string]string) LookupFunc {
+	return func(k string) (string, bool) {
+		v, ok := m[k]
+		return v, ok
+	}
+}
+
+const (
+	testDSN   = "user:pass@tcp(127.0.0.1:3307)/aat"
+	testRedis = "redis://127.0.0.1:6390/0"
+)
+
+func TestFromLookup(t *testing.T) {
+	tests := []struct {
+		name    string
+		env     map[string]string
+		wantErr []string // substrings that must all appear in the error
+		check   func(t *testing.T, c Config)
+	}{
+		{
+			name: "development defaults",
+			env:  map[string]string{"MYSQL_DSN": testDSN, "REDIS_URL": testRedis},
+			check: func(t *testing.T, c Config) {
+				if c.Env != EnvDevelopment || c.IsProduction() {
+					t.Errorf("Env = %q, want development", c.Env)
+				}
+				if c.HTTPAddr != "127.0.0.1:8088" {
+					t.Errorf("HTTPAddr = %q, want loopback default", c.HTTPAddr)
+				}
+				if c.LogFormat != LogFormatText || c.LogLevel != slog.LevelInfo {
+					t.Errorf("log = %s/%s, want text/info", c.LogFormat, c.LogLevel)
+				}
+				if c.RedisURL != testRedis {
+					t.Errorf("RedisURL = %q", c.RedisURL)
+				}
+				want := []string{"http://localhost:5173", "http://127.0.0.1:5173"}
+				if !slices.Equal(c.CORSAllowedOrigins, want) {
+					t.Errorf("CORSAllowedOrigins = %v, want %v", c.CORSAllowedOrigins, want)
+				}
+				if c.MaxRequestBodyBytes != 8<<20 || c.ShutdownTimeout != 15*time.Second {
+					t.Errorf("limits = %d/%s", c.MaxRequestBodyBytes, c.ShutdownTimeout)
+				}
+			},
+		},
+		{
+			name: "production defaults are locked down",
+			env:  map[string]string{"APP_ENV": "Production", "MYSQL_DSN": testDSN, "REDIS_URL": testRedis},
+			check: func(t *testing.T, c Config) {
+				if !c.IsProduction() {
+					t.Fatalf("Env = %q, want production", c.Env)
+				}
+				if c.HTTPAddr != ":8080" || c.LogFormat != LogFormatJSON {
+					t.Errorf("addr/format = %q/%q", c.HTTPAddr, c.LogFormat)
+				}
+				if len(c.CORSAllowedOrigins) != 0 {
+					t.Errorf("CORSAllowedOrigins = %v, want none by default in production", c.CORSAllowedOrigins)
+				}
+			},
+		},
+		{
+			name: "explicit values are trimmed and normalized",
+			env: map[string]string{
+				"MYSQL_DSN":              "  " + testDSN + " ",
+				"REDIS_URL":              testRedis,
+				"HTTP_ADDR":              ":9999",
+				"LOG_LEVEL":              "DEBUG",
+				"LOG_FORMAT":             "JSON",
+				"CORS_ALLOWED_ORIGINS":   " https://app.example.com/ , http://localhost:3000,,",
+				"MAX_REQUEST_BODY_BYTES": "1024",
+				"SHUTDOWN_TIMEOUT":       "3s",
+			},
+			check: func(t *testing.T, c Config) {
+				if c.MySQLDSN != testDSN || c.HTTPAddr != ":9999" {
+					t.Errorf("dsn/addr = %q/%q", c.MySQLDSN, c.HTTPAddr)
+				}
+				if c.LogLevel != slog.LevelDebug || c.LogFormat != LogFormatJSON {
+					t.Errorf("log = %s/%s", c.LogFormat, c.LogLevel)
+				}
+				want := []string{"https://app.example.com", "http://localhost:3000"}
+				if !slices.Equal(c.CORSAllowedOrigins, want) {
+					t.Errorf("CORSAllowedOrigins = %v, want %v", c.CORSAllowedOrigins, want)
+				}
+				if c.MaxRequestBodyBytes != 1024 || c.ShutdownTimeout != 3*time.Second {
+					t.Errorf("limits = %d/%s", c.MaxRequestBodyBytes, c.ShutdownTimeout)
+				}
+			},
+		},
+		{
+			name:    "missing DSN",
+			env:     map[string]string{},
+			wantErr: []string{"MYSQL_DSN: required", "REDIS_URL: required"},
+		},
+		{
+			name: "all invalid values reported together",
+			env: map[string]string{
+				"APP_ENV":                "staging",
+				"LOG_LEVEL":              "verbose",
+				"LOG_FORMAT":             "xml",
+				"MAX_REQUEST_BODY_BYTES": "-1",
+				"SHUTDOWN_TIMEOUT":       "soon",
+			},
+			wantErr: []string{"APP_ENV", "LOG_LEVEL", "LOG_FORMAT", "MYSQL_DSN", "MAX_REQUEST_BODY_BYTES", "SHUTDOWN_TIMEOUT"},
+		},
+		{
+			name:    "wildcard origin rejected",
+			env:     map[string]string{"MYSQL_DSN": testDSN, "REDIS_URL": testRedis, "CORS_ALLOWED_ORIGINS": "*"},
+			wantErr: []string{"CORS_ALLOWED_ORIGINS"},
+		},
+		{
+			name:    "subdomain wildcard rejected",
+			env:     map[string]string{"MYSQL_DSN": testDSN, "REDIS_URL": testRedis, "CORS_ALLOWED_ORIGINS": "https://*.example.com"},
+			wantErr: []string{"CORS_ALLOWED_ORIGINS"},
+		},
+		{
+			name:    "origin with path rejected",
+			env:     map[string]string{"MYSQL_DSN": testDSN, "REDIS_URL": testRedis, "CORS_ALLOWED_ORIGINS": "https://example.com/app"},
+			wantErr: []string{"CORS_ALLOWED_ORIGINS"},
+		},
+		{
+			name:    "non-http scheme rejected",
+			env:     map[string]string{"MYSQL_DSN": testDSN, "REDIS_URL": testRedis, "CORS_ALLOWED_ORIGINS": "ftp://example.com"},
+			wantErr: []string{"CORS_ALLOWED_ORIGINS"},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg, err := FromLookup(lookupFrom(tt.env))
+			if len(tt.wantErr) > 0 {
+				if err == nil {
+					t.Fatalf("expected error containing %v, got nil", tt.wantErr)
+				}
+				for _, s := range tt.wantErr {
+					if !strings.Contains(err.Error(), s) {
+						t.Errorf("error %q does not mention %q", err, s)
+					}
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			tt.check(t, cfg)
+		})
+	}
+}
+
+func TestLogValueOmitsConnectionStrings(t *testing.T) {
+	cfg, err := FromLookup(lookupFrom(map[string]string{
+		"MYSQL_DSN": "user:super-secret@tcp(db:3306)/aat",
+		"REDIS_URL": "redis://:redis-secret@cache:6379/0",
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sb strings.Builder
+	slog.New(slog.NewTextHandler(&sb, nil)).Info("config", "config", cfg)
+	out := sb.String()
+	for _, secret := range []string{"super-secret", "redis-secret"} {
+		if strings.Contains(out, secret) {
+			t.Errorf("log output leaks %q: %s", secret, out)
+		}
+	}
+}

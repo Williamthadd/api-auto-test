@@ -1,0 +1,29 @@
+# Local configuration and secrets
+.env
+.env.*
+!.env.example
+
+# Build output and repo-local tools
+/bin/
+dist/
+*.exe
+*.test
+*.out
+coverage/
+coverage.*
+
+# Node
+node_modules/
+*.tsbuildinfo
+.vite/
+
+# Run artifacts (per-run k6 directories, logs)
+/tmp/
+*.log
+
+# Editors / OS
+.DS_Store
+.idea/
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.json

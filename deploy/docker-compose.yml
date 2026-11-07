@@ -1,0 +1,56 @@
+# Local development infrastructure. Run through the Makefile:
+#   make infra-up / infra-down / infra-logs
+# Values come from the repo-root .env (see .env.example). All ports bind to
+# 127.0.0.1 so nothing is exposed on the LAN.
+name: aat
+
+services:
+  mysql:
+    image: mysql:8.4
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?set MYSQL_ROOT_PASSWORD in .env}
+      MYSQL_DATABASE: aat
+      MYSQL_USER: aat
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:?set MYSQL_PASSWORD in .env}
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_0900_ai_ci
+      - --default-time-zone=+00:00
+    ports:
+      - "127.0.0.1:${MYSQL_PORT:-3307}:3306"
+    volumes:
+      - mysql-data:/var/lib/mysql
+    healthcheck:
+      # TCP ping succeeds only once the real server (not the init server) is up.
+      test: ["CMD-SHELL", "MYSQL_PWD=\"$$MYSQL_ROOT_PASSWORD\" mysqladmin ping -h 127.0.0.1 -uroot --silent"]
+      interval: 3s
+      timeout: 5s
+      retries: 40
+      start_period: 10s
+
+  redis:
+    image: redis:8.2-alpine
+    # Ephemeral by design: the queue holds no data worth persisting in dev.
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    ports:
+      - "127.0.0.1:${REDIS_PORT:-6390}:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  testbed:
+    build:
+      context: ../testbed
+      dockerfile: ../deploy/docker/testbed.Dockerfile
+    ports:
+      - "127.0.0.1:${TESTBED_PORT:-8090}:8090"
+    healthcheck:
+      test: ["CMD", "/testbed", "-healthcheck", "-addr", ":8090"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+volumes:
+  mysql-data:

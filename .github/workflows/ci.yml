@@ -1,0 +1,72 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  go:
+    name: Go (lint + test)
+    runs-on: ubuntu-latest
+    services:
+      # Throwaway containers for integration tests; the password is CI-only.
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: ci-root-password
+        ports: ["3306:3306"]
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -pci-root-password --silent"
+          --health-interval=5s --health-timeout=5s --health-retries=30
+      redis:
+        image: redis:8.2-alpine
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd="redis-cli ping"
+          --health-interval=5s --health-timeout=3s --health-retries=20
+    env:
+      AAT_TEST_MYSQL_DSN: root:ci-root-password@tcp(127.0.0.1:3306)/
+      AAT_TEST_REDIS_URL: redis://127.0.0.1:6379/15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: apps/api/go.mod
+          cache-dependency-path: |
+            apps/api/go.sum
+            testbed/go.mod
+      - name: Install tools
+        run: make tools
+      - name: Lint
+        run: make lint-go
+      - name: Test (unit + integration)
+        run: make test-go
+
+  web:
+    name: Web (lint + test + build)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: apps/web/.nvmrc
+          cache: npm
+          cache-dependency-path: apps/web/package-lock.json
+      - name: Install dependencies
+        run: npm ci --no-fund --no-audit
+        working-directory: apps/web
+      - name: Lint, format check, typecheck
+        run: make lint-web
+      - name: Test
+        run: make test-web
+      - name: Build
+        run: npm run build
+        working-directory: apps/web
