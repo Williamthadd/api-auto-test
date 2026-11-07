@@ -1,0 +1,566 @@
+package service
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"time"
+
+	"github.com/oklog/ulid/v2"
+
+	"github.com/williamthadd/api-auto-test/apps/api/internal/domain"
+	"github.com/williamthadd/api-auto-test/apps/api/internal/guard"
+	"github.com/williamthadd/api-auto-test/apps/api/internal/repository"
+	"github.com/williamthadd/api-auto-test/apps/api/internal/runplan"
+)
+
+// RunQueue is what run management needs from the job queue.
+type RunQueue interface {
+	Enqueue(ctx context.Context, kind domain.RunKind, publicID string) error
+	SendControl(ctx context.Context, publicID, cmd string) error
+	WaitDebugResult(ctx context.Context, publicID string, wait time.Duration) ([]byte, error)
+	Publish(ctx context.Context, publicID string, ev domain.RunEvent) error
+}
+
+// RunPolicy holds the run-creation safety settings.
+type RunPolicy struct {
+	RequireAllowlist bool
+	RunsDisabled     bool
+	DebugTimeout     time.Duration
+}
+
+type runDeps struct {
+	queue  RunQueue
+	guard  *guard.Guard
+	policy RunPolicy
+}
+
+// EnableRuns wires the queue and target guard needed to start runs.
+func (s *Service) EnableRuns(q RunQueue, g *guard.Guard, p RunPolicy) {
+	if p.DebugTimeout <= 0 {
+		p.DebugTimeout = 30 * time.Second
+	}
+	s.runs = &runDeps{queue: q, guard: g, policy: p}
+}
+
+// Audit actions for runs.
+const (
+	AuditRunStart = "run.start"
+	AuditRunAbort = "run.abort"
+)
+
+func (s *Service) runsReady() error {
+	if s.runs == nil {
+		return errors.New("run execution is not configured")
+	}
+	if s.runs.policy.RunsDisabled {
+		return &domain.UnavailableError{Code: "runs_disabled", Message: "test runs are currently disabled by the operator"}
+	}
+	return nil
+}
+
+// effectiveAuth resolves a request's auth: none, its own profile, or the
+// nearest ancestor collection with a profile.
+func effectiveAuthProfile(ctx context.Context, q *repository.Queries, wsID uint64, spec domain.RequestSpec, collectionID uint64) (*uint64, error) {
+	switch spec.AuthMode {
+	case domain.AuthModeNone:
+		return nil, nil
+	case domain.AuthModeProfile:
+		return spec.AuthProfileID, nil
+	}
+	id := collectionID
+	for range domain.MaxCollectionDepth + 1 {
+		c, err := q.GetCollection(ctx, repository.GetCollectionParams{ID: id, WorkspaceID: wsID})
+		if err != nil {
+			return nil, lookup(err, "collection")
+		}
+		if p := repository.IDPtr(c.AuthProfileID); p != nil {
+			return p, nil
+		}
+		parent := repository.IDPtr(c.ParentID)
+		if parent == nil {
+			return nil, nil
+		}
+		id = *parent
+	}
+	return nil, nil
+}
+
+// buildRequestSnapshot loads and checks everything a run of requestID needs.
+// override replaces the saved definition (debug sends of unsaved edits).
+func (s *Service) buildRequestSnapshot(ctx context.Context, a domain.Actor, requestID uint64, override *domain.RequestSpec, envID *uint64) (domain.RunRequestSnapshot, error) {
+	q := s.store.Queries
+	row, err := q.GetRequest(ctx, repository.GetRequestParams{ID: requestID, WorkspaceID: a.WorkspaceID})
+	if err != nil {
+		if repository.IsNotFound(err) {
+			return domain.RunRequestSnapshot{}, domain.Invalid("requestId", "request not found in this workspace")
+		}
+		return domain.RunRequestSnapshot{}, fmt.Errorf("load request: %w", err)
+	}
+	saved, err := decodeRequest(row)
+	if err != nil {
+		return domain.RunRequestSnapshot{}, err
+	}
+	spec := saved.RequestSpec
+	if override != nil {
+		spec = *override
+		spec.Normalize()
+		if err := spec.Validate(s.limits); err != nil {
+			var v domain.Validator
+			v.Merge("request", err)
+			return domain.RunRequestSnapshot{}, v.Err()
+		}
+	}
+	if spec.Protocol != domain.ProtocolREST {
+		return domain.RunRequestSnapshot{}, domain.Invalid("protocol", "%s requests cannot be run yet (GraphQL arrives in phase 6, WebSocket in phase 7)", spec.Protocol)
+	}
+	snap := domain.RunRequestSnapshot{RequestID: &requestID, Request: spec}
+
+	vars := map[string]string{}
+	if envID != nil {
+		env, err := s.GetEnvironment(ctx, a, *envID)
+		if err != nil {
+			if errors.Is(err, domain.ErrNotFound) {
+				return domain.RunRequestSnapshot{}, domain.Invalid("environmentId", "environment not found in this workspace")
+			}
+			return domain.RunRequestSnapshot{}, err
+		}
+		es := &domain.EnvironmentSnapshot{ID: env.ID, Name: env.Name, Vars: map[string]string{}, SecretKeys: []string{}}
+		for _, v := range env.Variables {
+			if v.IsSecret {
+				es.SecretKeys = append(es.SecretKeys, v.Key)
+			} else if v.Value != nil {
+				es.Vars[v.Key] = *v.Value
+				vars[v.Key] = *v.Value
+			}
+		}
+		snap.Environment = es
+	}
+
+	profileID, err := effectiveAuthProfile(ctx, q, a.WorkspaceID, spec, row.CollectionID)
+	if err != nil {
+		return domain.RunRequestSnapshot{}, err
+	}
+	if profileID != nil {
+		p, err := s.GetAuthProfile(ctx, a, *profileID)
+		if err != nil {
+			if errors.Is(err, domain.ErrNotFound) {
+				return domain.RunRequestSnapshot{}, domain.Invalid("authProfileId", "auth profile not found in this workspace")
+			}
+			return domain.RunRequestSnapshot{}, err
+		}
+		if !runplan.SupportsAuth(p.Type) {
+			return domain.RunRequestSnapshot{}, domain.Invalid("authProfileId", "auth type %s cannot be run yet (it arrives in phase 4)", p.Type)
+		}
+		if p.Type != domain.AuthTypeNone {
+			keys := make([]string, 0, len(p.Secrets))
+			for k := range p.Secrets {
+				keys = append(keys, k)
+			}
+			slices.Sort(keys)
+			snap.Auth = &domain.AuthSnapshot{ProfileID: p.ID, Name: p.Name, Type: p.Type, Config: p.Config, SecretKeys: keys}
+		}
+	}
+
+	resolved, host, err := domain.TargetHostFor(spec.URL, vars)
+	if err != nil {
+		return domain.RunRequestSnapshot{}, err
+	}
+	if _, err := s.runs.guard.CheckURL(ctx, resolved); err != nil {
+		return domain.RunRequestSnapshot{}, &domain.PolicyError{Code: "target_blocked", Message: err.Error()}
+	}
+	if s.runs.policy.RequireAllowlist {
+		if _, err := q.GetVerifiedAllowlistEntry(ctx, repository.GetVerifiedAllowlistEntryParams{WorkspaceID: a.WorkspaceID, Host: host}); err != nil {
+			if repository.IsNotFound(err) {
+				return domain.RunRequestSnapshot{}, &domain.PolicyError{Code: "target_not_allowlisted",
+					Message: fmt.Sprintf("%s is not a verified host on this workspace's target allowlist", host)}
+			}
+			return domain.RunRequestSnapshot{}, fmt.Errorf("check allowlist: %w", err)
+		}
+	}
+	snap.TargetHost = host
+	return snap, nil
+}
+
+func (s *Service) resolveLoad(ctx context.Context, a domain.Actor, in domain.StartRunInput) (domain.RunLoadSnapshot, error) {
+	switch {
+	case in.LoadProfileID != nil && in.Load != nil:
+		return domain.RunLoadSnapshot{}, domain.Invalid("load", "set either loadProfileId or load, not both")
+	case in.LoadProfileID != nil:
+		p, err := s.GetLoadProfile(ctx, a, *in.LoadProfileID)
+		if err != nil {
+			if errors.Is(err, domain.ErrNotFound) {
+				return domain.RunLoadSnapshot{}, domain.Invalid("loadProfileId", "load profile not found in this workspace")
+			}
+			return domain.RunLoadSnapshot{}, err
+		}
+		return domain.RunLoadSnapshot{LoadProfileID: &p.ID, Name: p.Name, Kind: p.Kind, Spec: p.Spec, Thresholds: p.Thresholds}, nil
+	case in.Load != nil:
+		l := *in.Load
+		if l.Name == "" {
+			l.Name = "ad hoc"
+		}
+		l.Normalize()
+		if err := l.Validate(); err != nil {
+			var v domain.Validator
+			v.Merge("load", err)
+			return domain.RunLoadSnapshot{}, v.Err()
+		}
+		return domain.RunLoadSnapshot{Name: l.Name, Kind: l.Kind, Spec: l.Spec, Thresholds: l.Thresholds}, nil
+	}
+	return domain.RunLoadSnapshot{}, domain.Invalid("load", "loadProfileId or load is required")
+}
+
+// checkQuota enforces workspace limits inside the run-creation transaction
+// (the quota row lock serializes concurrent starts). Limits are never trimmed.
+func checkQuota(ctx context.Context, q *repository.Queries, wsID uint64, load domain.RunLoadSnapshot, now time.Time) error {
+	quota, err := q.GetQuotaForUpdate(ctx, wsID)
+	if err != nil {
+		return lookup(err, "workspace quota")
+	}
+	if peak := load.Spec.PeakVUs(); peak > int(quota.MaxVus) {
+		return domain.QuotaExceeded("maxVus", int64(quota.MaxVus), int64(peak))
+	}
+	if d := load.Spec.TotalDurationSec(); d > int(quota.MaxDurationSec) {
+		return domain.QuotaExceeded("maxDurationSec", int64(quota.MaxDurationSec), int64(d))
+	}
+	active, err := q.CountActiveRuns(ctx, wsID)
+	if err != nil {
+		return fmt.Errorf("count active runs: %w", err)
+	}
+	if active >= int64(quota.MaxConcurrentRuns) {
+		return domain.QuotaExceeded("maxConcurrentRuns", int64(quota.MaxConcurrentRuns), active+1)
+	}
+	midnight := now.UTC().Truncate(24 * time.Hour)
+	today, err := q.CountRunsSince(ctx, repository.CountRunsSinceParams{WorkspaceID: wsID, QueuedAt: midnight})
+	if err != nil {
+		return fmt.Errorf("count runs today: %w", err)
+	}
+	if today >= int64(quota.MaxRunsPerDay) {
+		return domain.QuotaExceeded("maxRunsPerDay", int64(quota.MaxRunsPerDay), today+1)
+	}
+	return nil
+}
+
+func newPublicID() string { return ulid.Make().String() }
+
+func (s *Service) insertRun(ctx context.Context, q *repository.Queries, a domain.Actor, kind domain.RunKind, id string,
+	req domain.RunRequestSnapshot, load domain.RunLoadSnapshot, envID *uint64,
+) error {
+	reqJSON, err := json.Marshal(req)
+	if err != nil {
+		return fmt.Errorf("encode request snapshot: %w", err)
+	}
+	loadJSON, err := json.Marshal(load)
+	if err != nil {
+		return fmt.Errorf("encode load snapshot: %w", err)
+	}
+	if err := q.CreateRun(ctx, repository.CreateRunParams{
+		PublicID: id, Kind: repository.RunsKind(kind), WorkspaceID: a.WorkspaceID, CreatedBy: a.UserID,
+		RequestID: repository.NullID(req.RequestID), EnvironmentID: repository.NullID(envID),
+		LoadProfileID: repository.NullID(load.LoadProfileID), RequestSnapshot: reqJSON, LoadSnapshot: loadJSON, TargetHost: req.TargetHost,
+	}); err != nil {
+		return fmt.Errorf("create run: %w", err)
+	}
+	return nil
+}
+
+// StartRun validates and queues a load test (editor).
+func (s *Service) StartRun(ctx context.Context, a domain.Actor, in domain.StartRunInput) (domain.Run, error) {
+	if err := s.runsReady(); err != nil {
+		return domain.Run{}, err
+	}
+	if err := a.Require(domain.RoleEditor); err != nil {
+		return domain.Run{}, err
+	}
+	load, err := s.resolveLoad(ctx, a, in)
+	if err != nil {
+		return domain.Run{}, err
+	}
+	req, err := s.buildRequestSnapshot(ctx, a, in.RequestID, nil, in.EnvironmentID)
+	if err != nil {
+		return domain.Run{}, err
+	}
+	id := newPublicID()
+	err = s.store.Tx(ctx, func(q *repository.Queries) error {
+		if err := checkQuota(ctx, q, a.WorkspaceID, load, time.Now()); err != nil {
+			return err
+		}
+		if err := s.insertRun(ctx, q, a, domain.RunKindLoad, id, req, load, in.EnvironmentID); err != nil {
+			return err
+		}
+		return s.audit(ctx, q, a, AuditRunStart, "run", 0, map[string]any{
+			"runId": id, "requestId": in.RequestID, "targetHost": req.TargetHost,
+			"peakVus": load.Spec.PeakVUs(), "durationSec": load.Spec.TotalDurationSec(),
+		})
+	})
+	if err != nil {
+		return domain.Run{}, err
+	}
+	if err := s.runs.queue.Enqueue(ctx, domain.RunKindLoad, id); err != nil {
+		// Not fatal: the reaper re-enqueues runs that stay queued.
+		s.logger.WarnContext(ctx, "enqueue failed; the reaper will retry", "run_id", id, "error", err)
+	}
+	return s.GetRun(ctx, a, id)
+}
+
+// SendRequest executes one iteration through the engine and waits for the
+// result (editor). It is stored as a run of kind debug but does not count
+// against quotas.
+func (s *Service) SendRequest(ctx context.Context, a domain.Actor, requestID uint64, in domain.SendInput) (domain.DebugResult, error) {
+	if err := s.runsReady(); err != nil {
+		return domain.DebugResult{}, err
+	}
+	if err := a.Require(domain.RoleEditor); err != nil {
+		return domain.DebugResult{}, err
+	}
+	req, err := s.buildRequestSnapshot(ctx, a, requestID, in.Request, in.EnvironmentID)
+	if err != nil {
+		return domain.DebugResult{}, err
+	}
+	id := newPublicID()
+	err = s.store.Tx(ctx, func(q *repository.Queries) error {
+		return s.insertRun(ctx, q, a, domain.RunKindDebug, id, req, domain.RunLoadSnapshot{Thresholds: []domain.Threshold{}}, in.EnvironmentID)
+	})
+	if err != nil {
+		return domain.DebugResult{}, err
+	}
+	if err := s.runs.queue.Enqueue(ctx, domain.RunKindDebug, id); err != nil {
+		return domain.DebugResult{}, fmt.Errorf("enqueue debug send: %w", err)
+	}
+	raw, err := s.runs.queue.WaitDebugResult(ctx, id, s.runs.policy.DebugTimeout+15*time.Second)
+	if err != nil {
+		// Nobody picked it up (or it hung): make sure it does not run later.
+		_, _ = s.store.AbortQueuedRun(context.WithoutCancel(ctx), repository.AbortQueuedRunParams{PublicID: id, WorkspaceID: a.WorkspaceID})
+		return domain.DebugResult{}, &domain.UnavailableError{Code: "debug_timeout",
+			Message: "the request did not complete in time; check that a worker is running (see /api/v1/health)"}
+	}
+	var res domain.DebugResult
+	if err := json.Unmarshal(raw, &res); err != nil {
+		return domain.DebugResult{}, fmt.Errorf("decode debug result: %w", err)
+	}
+	return res, nil
+}
+
+func toRun(r repository.Run, withDetail bool) (domain.Run, error) {
+	out := domain.Run{
+		ID: r.PublicID, Kind: domain.RunKind(r.Kind), Status: domain.RunStatus(r.Status),
+		RequestID: repository.IDPtr(r.RequestID), EnvironmentID: repository.IDPtr(r.EnvironmentID),
+		LoadProfileID: repository.IDPtr(r.LoadProfileID), TargetHost: r.TargetHost, Error: r.ErrorMessage.String,
+		CreatedBy: r.CreatedBy, QueuedAt: r.QueuedAt, AbortRequested: r.AbortRequestedAt.Valid, LogLinesDropped: r.LogLinesDropped,
+	}
+	if r.K6ExitCode.Valid {
+		c := int(r.K6ExitCode.Int16)
+		out.ExitCode = &c
+	}
+	if r.StartedAt.Valid {
+		t := r.StartedAt.Time
+		out.StartedAt = &t
+	}
+	if r.FinishedAt.Valid {
+		t := r.FinishedAt.Time
+		out.FinishedAt = &t
+	}
+	var req domain.RunRequestSnapshot
+	if err := json.Unmarshal(r.RequestSnapshot, &req); err != nil {
+		return domain.Run{}, fmt.Errorf("decode request snapshot of %s: %w", r.PublicID, err)
+	}
+	out.RequestName = req.Request.Name
+	if withDetail {
+		var load domain.RunLoadSnapshot
+		if err := json.Unmarshal(r.LoadSnapshot, &load); err != nil {
+			return domain.Run{}, fmt.Errorf("decode load snapshot of %s: %w", r.PublicID, err)
+		}
+		out.Request, out.Load = &req, &load
+	}
+	return out, nil
+}
+
+// GetRun returns a run with its snapshots and, once finished, its summary.
+func (s *Service) GetRun(ctx context.Context, a domain.Actor, publicID string) (domain.Run, error) {
+	row, err := s.store.GetRun(ctx, repository.GetRunParams{PublicID: publicID, WorkspaceID: a.WorkspaceID})
+	if err != nil {
+		return domain.Run{}, lookup(err, "run")
+	}
+	run, err := toRun(row, true)
+	if err != nil {
+		return domain.Run{}, err
+	}
+	sum, err := s.store.GetRunSummary(ctx, row.ID)
+	switch {
+	case err == nil:
+		rs := fromSummaryRow(sum)
+		run.Summary = &rs
+	case !repository.IsNotFound(err):
+		return domain.Run{}, fmt.Errorf("load summary: %w", err)
+	}
+	return run, nil
+}
+
+// RunFilter narrows ListRuns.
+type RunFilter struct {
+	Kind      domain.RunKind
+	Status    domain.RunStatus
+	RequestID *uint64
+	Before    uint64 // internal id cursor (exclusive); 0 = newest
+	Limit     int
+}
+
+// ListRuns returns runs newest first (snapshots omitted).
+func (s *Service) ListRuns(ctx context.Context, a domain.Actor, f RunFilter) ([]domain.Run, uint64, error) {
+	if f.Kind == "" {
+		f.Kind = domain.RunKindLoad
+	}
+	if f.Kind != domain.RunKindLoad && f.Kind != domain.RunKindDebug {
+		return nil, 0, domain.Invalid("kind", "must be load or debug")
+	}
+	if f.Limit <= 0 || f.Limit > 100 {
+		f.Limit = 50
+	}
+	if f.Before == 0 {
+		f.Before = ^uint64(0)
+	}
+	params := repository.ListRunsParams{WorkspaceID: a.WorkspaceID, Kind: repository.RunsKind(f.Kind), RequestID: repository.NullID(f.RequestID),
+		BeforeID: f.Before, Limit: int32(f.Limit)} //nolint:gosec // bounded above
+	if f.Status != "" {
+		st := repository.RunsStatus(f.Status)
+		if !st.Valid() {
+			return nil, 0, domain.Invalid("status", "unknown status %q", f.Status)
+		}
+		params.Status = repository.NullRunsStatus{RunsStatus: st, Valid: true}
+	}
+	rows, err := s.store.ListRuns(ctx, params)
+	if err != nil {
+		return nil, 0, fmt.Errorf("list runs: %w", err)
+	}
+	out := make([]domain.Run, 0, len(rows))
+	var next uint64
+	for _, r := range rows {
+		run, err := toRun(r, false)
+		if err != nil {
+			return nil, 0, err
+		}
+		out = append(out, run)
+		next = r.ID
+	}
+	if len(rows) < f.Limit {
+		next = 0
+	}
+	return out, next, nil
+}
+
+func (s *Service) runRow(ctx context.Context, a domain.Actor, publicID string) (repository.Run, error) {
+	row, err := s.store.GetRun(ctx, repository.GetRunParams{PublicID: publicID, WorkspaceID: a.WorkspaceID})
+	if err != nil {
+		return repository.Run{}, lookup(err, "run")
+	}
+	return row, nil
+}
+
+func toSample(m repository.RunMetric) domain.MetricSample {
+	f := func(s string) float64 {
+		var v float64
+		_, _ = fmt.Sscan(s, &v)
+		return v
+	}
+	out := domain.MetricSample{T: m.TOffsetS, VUs: m.Vus, Requests: m.Requests, Failed: m.Failed, RPS: f(m.Rps),
+		AvgMs: f(m.AvgMs), P95Ms: f(m.P95Ms), ErrorRate: f(m.ErrorRate), ChecksPassed: m.ChecksPassed,
+		ChecksFailed: m.ChecksFailed, DataSent: m.DataSent, DataReceived: m.DataRecv}
+	if m.StatusCodes.Valid() {
+		_ = json.Unmarshal(m.StatusCodes, &out.StatusCodes)
+	}
+	return out
+}
+
+// RunMetrics returns a run's per-second samples.
+func (s *Service) RunMetrics(ctx context.Context, a domain.Actor, publicID string) ([]domain.MetricSample, error) {
+	row, err := s.runRow(ctx, a, publicID)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.store.ListRunMetrics(ctx, row.ID)
+	if err != nil {
+		return nil, fmt.Errorf("list metrics: %w", err)
+	}
+	out := make([]domain.MetricSample, len(rows))
+	for i, m := range rows {
+		out[i] = toSample(m)
+	}
+	return out, nil
+}
+
+// RunLogs returns captured log lines after seq (masked at capture time).
+func (s *Service) RunLogs(ctx context.Context, a domain.Actor, publicID string, after uint32, limit int) ([]domain.RunLog, error) {
+	row, err := s.runRow(ctx, a, publicID)
+	if err != nil {
+		return nil, err
+	}
+	if limit <= 0 || limit > 1000 {
+		limit = 200
+	}
+	rows, err := s.store.ListRunLogs(ctx, repository.ListRunLogsParams{RunID: row.ID, Seq: after, Limit: int32(limit)}) //nolint:gosec // bounded
+	if err != nil {
+		return nil, fmt.Errorf("list logs: %w", err)
+	}
+	out := make([]domain.RunLog, len(rows))
+	for i, r := range rows {
+		out[i] = domain.RunLog{Seq: r.Seq, TOffsetMs: r.TOffsetMs, Level: string(r.Level), Source: string(r.Source), Message: r.Message}
+	}
+	return out, nil
+}
+
+// AbortRun stops a queued or running run (editor).
+func (s *Service) AbortRun(ctx context.Context, a domain.Actor, publicID string) (domain.Run, error) {
+	if s.runs == nil {
+		return domain.Run{}, errors.New("run execution is not configured")
+	}
+	if err := a.Require(domain.RoleEditor); err != nil {
+		return domain.Run{}, err
+	}
+	row, err := s.runRow(ctx, a, publicID)
+	if err != nil {
+		return domain.Run{}, err
+	}
+	if domain.RunStatus(row.Status).Terminal() {
+		return domain.Run{}, domain.Conflict("run already finished with status %s", row.Status)
+	}
+	var queued, running int64
+	err = s.store.Tx(ctx, func(q *repository.Queries) error {
+		var err error
+		if queued, err = q.AbortQueuedRun(ctx, repository.AbortQueuedRunParams{PublicID: publicID, WorkspaceID: a.WorkspaceID}); err != nil {
+			return fmt.Errorf("abort queued run: %w", err)
+		}
+		if queued == 0 {
+			if running, err = q.RequestRunAbort(ctx, repository.RequestRunAbortParams{PublicID: publicID, WorkspaceID: a.WorkspaceID}); err != nil {
+				return fmt.Errorf("request abort: %w", err)
+			}
+		}
+		if queued == 0 && running == 0 {
+			return domain.Conflict("run already finished")
+		}
+		return s.audit(ctx, q, a, AuditRunAbort, "run", 0, map[string]any{"runId": publicID})
+	})
+	if err != nil {
+		return domain.Run{}, err
+	}
+	if running > 0 {
+		if err := s.runs.queue.SendControl(ctx, publicID, "abort"); err != nil {
+			// The worker also polls abort_requested_at on every heartbeat.
+			s.logger.WarnContext(ctx, "abort signal not published; worker will notice on heartbeat", "run_id", publicID, "error", err)
+		}
+	}
+	run, err := s.GetRun(ctx, a, publicID)
+	if err != nil {
+		return domain.Run{}, err
+	}
+	if queued > 0 {
+		_ = s.runs.queue.Publish(ctx, publicID, domain.RunEvent{Type: "status", Run: &run})
+	}
+	return run, nil
+}
+
+// nullString maps "" to NULL.
+func nullString(s string) sql.NullString { return sql.NullString{String: s, Valid: s != ""} }

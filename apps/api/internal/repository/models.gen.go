@@ -1038,27 +1038,29 @@ type Request struct {
 }
 
 type Run struct {
-	ID              uint64
-	PublicID        string
-	WorkspaceID     uint64
-	CreatedBy       uint64
-	RequestID       sql.NullInt64
-	EnvironmentID   sql.NullInt64
-	LoadProfileID   sql.NullInt64
-	RequestSnapshot json.RawMessage
-	LoadSnapshot    json.RawMessage
-	TargetHost      string
-	Status          RunsStatus
-	K6ExitCode      sql.NullInt16
-	ErrorMessage    sql.NullString
-	RunnerRef       sql.NullString
-	QueuedAt        time.Time
-	StartedAt       sql.NullTime
-	FinishedAt      sql.NullTime
-	Kind            RunsKind
-	DatasetID       sql.NullInt64
-	DatasetStrategy NullRunsDatasetStrategy
-	LogLinesDropped uint32
+	ID               uint64
+	PublicID         string
+	WorkspaceID      uint64
+	CreatedBy        uint64
+	RequestID        sql.NullInt64
+	EnvironmentID    sql.NullInt64
+	LoadProfileID    sql.NullInt64
+	RequestSnapshot  json.RawMessage
+	LoadSnapshot     json.RawMessage
+	TargetHost       string
+	Status           RunsStatus
+	K6ExitCode       sql.NullInt16
+	ErrorMessage     sql.NullString
+	RunnerRef        sql.NullString
+	QueuedAt         time.Time
+	StartedAt        sql.NullTime
+	FinishedAt       sql.NullTime
+	Kind             RunsKind
+	DatasetID        sql.NullInt64
+	DatasetStrategy  NullRunsDatasetStrategy
+	LogLinesDropped  uint32
+	HeartbeatAt      sql.NullTime
+	AbortRequestedAt sql.NullTime
 }
 
 type RunLog struct {
@@ -1074,13 +1076,21 @@ type RunLog struct {
 }
 
 type RunMetric struct {
-	RunID     uint64
-	TOffsetS  uint32
-	Vus       uint32
-	Rps       string
-	AvgMs     string
-	P95Ms     string
-	ErrorRate string
+	RunID        uint64
+	TOffsetS     uint32
+	Vus          uint32
+	Rps          string
+	AvgMs        string
+	P95Ms        string
+	ErrorRate    string
+	Requests     uint32
+	Failed       uint32
+	ChecksPassed uint32
+	ChecksFailed uint32
+	DataSent     uint64
+	DataRecv     uint64
+	StatusCodes  dbtypes.NullJSON
+	Extra        dbtypes.NullJSON
 }
 
 type RunSummary struct {

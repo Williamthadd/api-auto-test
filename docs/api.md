@@ -34,6 +34,11 @@ Base path: `/api/v1`. Every resource lives under a workspace:
   | `body_too_large` | 413 |
   | `unsupported_media_type` | 415 |
   | `rate_limited` | 429 (with `Retry-After`) |
+  | `quota_exceeded` | 403 (the message names the limit, the allowed value and the requested value) |
+  | `target_blocked` | 403 (the target resolves to a blocked address; the reason is given) |
+  | `target_not_allowlisted` | 403 (`REQUIRE_TARGET_ALLOWLIST` and the host isn't verified) |
+  | `runs_disabled` | 503 (`RUNS_DISABLED`) |
+  | `debug_timeout` | 504 (no worker finished the Send in time) |
   | `internal_error` | 500 |
 
 - **Secrets are write-only.** Responses carry `hasValue: true` and never the value.
@@ -64,6 +69,14 @@ Base path: `/api/v1`. Every resource lives under a workspace:
 | `GET/POST /workspaces/{w}/load-profiles` · `GET/PUT/DELETE …/{id}` | viewer/editor | |
 | `GET/POST /workspaces/{w}/datasets` · `GET/DELETE …/{id}` | viewer/editor | POST is multipart: `file` (required), `name`, `format` |
 | `GET /workspaces/{w}/datasets/{id}/preview?limit=` | viewer | up to 100 rows (default 20) |
+| `POST /workspaces/{w}/requests/{id}/send` | editor | debug Send (synchronous): `{environmentId?, request?}`, where `request` is unsaved editor state; returns a `DebugResult` |
+| `POST /workspaces/{w}/runs` | editor | start a load test: `{requestId, environmentId?, loadProfileId \| load}`; returns `202` and the run |
+| `GET /workspaces/{w}/runs?kind=load\|debug&status=&requestId=&limit=&before=` | viewer | newest first; `nextBefore` cursor |
+| `GET /workspaces/{w}/runs/{runId}` | viewer | snapshots, status, exit code, and the summary once finished |
+| `GET /workspaces/{w}/runs/{runId}/metrics` | viewer | per-second samples |
+| `GET /workspaces/{w}/runs/{runId}/logs?after=&limit=` | viewer | captured logs (masked, bounded) |
+| `POST /workspaces/{w}/runs/{runId}/abort` | editor | `202`; `409` once the run has finished |
+| `GET /workspaces/{w}/runs/{runId}/stream` | viewer | WebSocket of `RunEvent` JSON messages (below) |
 | `PUT /admin/workspaces/{w}/quota` | admin | `{maxVus, maxDurationSec, maxConcurrentRuns, maxRunsPerDay}` |
 | `POST /admin/workspaces/{w}/allowlist/{id}/verify` | admin | manual verification |
 
@@ -130,3 +143,45 @@ the chosen executor are dropped on save.
 **Thresholds** look like `{metric, stat, op, value, abortOnFail}`. For example
 `{"metric": "http_req_duration", "stat": "p(95)", "op": "<", "value": 500}` becomes the k6
 expression `p(95)<500`.
+
+## Runs
+
+A run's `id` is a ULID. Statuses: `queued`, `running`, `passed` (k6 exit 0), `failed` (thresholds
+crossed, exit 99), `aborted`, `error`. Every start checks, in order:
+
+1. Validation. Only REST requests can run in this phase, with auth types none, bearer, basic and
+   api_key.
+2. The target guard: the host is resolved, and private or metadata addresses are blocked unless
+   `ALLOW_PRIVATE_TARGETS`.
+3. The allowlist, when required.
+4. Workspace quotas: peak VUs, duration, concurrent runs, runs per day.
+
+The URL's scheme and host may only use non-secret environment variables, because the target must
+be known before the run starts.
+
+**`DebugResult`**
+
+```jsonc
+{
+  "runId": "01J…", "status": "passed", "durationMs": 230,
+  "request":  { "method": "POST", "url": "http://…/echo?x=1", "headers": {"Authorization": ["Bearer ***"]}, "body": "…", "bodyTruncated": false },
+  "response": { "status": 200, "proto": "HTTP/1.1", "headers": {…}, "body": "…", "bodyBytes": 512, "bodyTruncated": false,
+                "timings": {"duration": 1.2, "waiting": 0.9, …}, "error": "", "errorCode": 0 },
+  "checks":   [{"name": "status is 2xx", "passed": true}],
+  "logs": [], "warnings": ["unresolved variable {{nope}}"], "error": ""
+}
+```
+
+Secret values are masked as `***` in every field, including the URL-encoded, base64 and Basic-auth
+forms. Bodies are cut at `MAX_DEBUG_BODY_BYTES` (256 KiB).
+
+**Stream messages** (`RunEvent`):
+
+- `{"type": "status", "run": Run}`: sent on connect, on every status change, and as the final
+  message (which includes the summary).
+- `{"type": "metrics", "samples": [MetricSample, …]}`: the stored history on connect, then each
+  new second.
+
+`MetricSample` is
+`{t, vus, requests, failed, rps, avgMs, p95Ms, errorRate, checksPassed, checksFailed, dataSent, dataReceived, statusCodes}`.
+The server closes the socket with a normal closure once the run finishes.

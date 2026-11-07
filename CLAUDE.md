@@ -19,7 +19,7 @@ Work proceeds in the phases of PROMPT.md §10; after each phase: tests + lint gr
 ```
 apps/api/            Go module github.com/williamthadd/api-auto-test/apps/api
   cmd/api            HTTP API server
-  cmd/worker         run executor (phase 0: heartbeat only)
+  cmd/worker         run executor: queue slots → k6 (internal/worker)
   cmd/migrate        schema migrations CLI (embedded SQL)
   cmd/admin          operator CLI: gen-key, key-status, rotate-keys
   internal/config    env config (12-factor), validation, keyring construction
@@ -31,7 +31,14 @@ apps/api/            Go module github.com/williamthadd/api-auto-test/apps/api
   internal/authn     app authentication (dev mode; OIDC in phase 8)
   internal/httpapi   Gin router, middleware, handlers   (named httpapi, not http — see decisions)
   internal/database  MySQL open (safe DSN defaults) + migrator
-  internal/queue     Redis client, worker registry (job queue in phase 2)
+  internal/queue     Redis: job lists, run events pub/sub, abort control, debug results, worker registry
+  internal/guard     SSRF target guard (resolve + CIDR blocklist; same CIDRs → k6 --blacklist-ip)
+  internal/runplan   snapshot → config.json + k6 args + env (pure, security-tested)
+  internal/runner    Runner interface; Local spawns k6 (process group, abort, timeout, metrics tail)
+  internal/k6out     parse k6 JSON metrics (per-second aggregation), summary, console/debug lines
+  internal/redact    masks secret values (and encodings) in captured output
+  internal/worker    claims runs, prepares run dirs, executes, persists, publishes, reaps
+  internal/e2e       end-to-end tests with real k6 + testbed (skip without them)
   internal/logging   slog setup
   internal/testutil  integration-test helpers (fresh MySQL DB, Redis)
   internal/version   build metadata
@@ -45,15 +52,17 @@ scripts/             dev.sh (runs api+worker+web), with-env.sh (exports .env for
 docs/                architecture.md, security.md, decisions.md, licenses.md, reference/schema.sql
 ```
 
-Planned internal packages (create when needed, not before): `guard`, `runner`, `stream`.
+k6/engine/: `main.js` (entry; never generated), `vars.js` `random.js` `jsonpath.js` `checks.js`
+`request.js` (portable, Node-tested), `auth.js` `protocols/rest.js` `debug.js` (k6-only).
 
 ## Commands
 
 | Command | What it does |
 | --- | --- |
 | `make dev` | `.env` if missing → web deps → `infra-up` → `migrate-up` → build → run api + worker + web |
-| `make test` | Go unit tests (race) for all modules + Vitest. Integration tests skip unless `AAT_TEST_*` set |
-| `make test-integration` | `infra-up`, then all Go tests with `.env` exported (real MySQL/Redis) |
+| `make test` | Go unit tests (race) + engine tests (`node --test`) + Vitest. Integration tests skip unless `AAT_TEST_*` set |
+| `make test-integration` | `infra-up`, then all Go tests incl. MySQL/Redis and end-to-end k6 runs against the testbed |
+| `make test-engine` | k6 engine portable modules (Node) |
 | `make lint` | golangci-lint (both modules) + ESLint + Prettier check + `tsc -b` |
 | `make fmt` | gofmt/goimports via golangci-lint + Prettier write |
 | `make migrate-up` / `migrate-down` / `migrate-version` | schema migrations (down = 1 step) |
@@ -62,7 +71,7 @@ Planned internal packages (create when needed, not before): `guard`, `runner`, `
 | `make gen-key` / `key-status` / `rotate-keys` | encryption key management (docs/security.md) |
 | `make env` | create `.env`; generates `APP_ENCRYPTION_KEY` if unset (never prints it) |
 | `make infra-up` / `infra-down` / `infra-reset` | compose up (waits healthy) / down / down + delete volumes |
-| `make tools` | installs pinned golangci-lint into `./bin` |
+| `make tools` | installs pinned golangci-lint, sqlc and k6 into `./bin` |
 
 Local ports (all bound to 127.0.0.1, overridable in `.env`): web 5173, API 8088, testbed 8090,
 MySQL 3307, Redis 6390. Vite proxies `/api` → API, so the browser sees one origin.
@@ -94,6 +103,13 @@ MySQL 3307, Redis 6390. Vite proxies `/api` → API, so the browser sees one ori
   properties); `import type` for types; server state in TanStack Query, client state in Zustand;
   API responses are `unknown` until validated by a type guard; accessible markup (labels, native
   inputs, `role="status"`); dark mode via `dark` class on `<html>`.
+- **Engine (k6/engine)**: never string-build JS; all run data via `config.json`, secrets via
+  `__ENV[config.*.secretEnv[name]]`. Keep `vars/random/jsonpath/checks/request.js` free of k6
+  imports (Node tests). Security-relevant k6 settings belong on the CLI in `runplan`, not in
+  `options`. Add new k6 env vars to `runplan` only — the k6 environment is built from scratch.
+- **Runs**: the runs table is the source of truth; the Redis queue carries ids only. Worker-facing
+  service methods live in `service/runs_worker.go`. Everything captured from k6 passes through the
+  run's `redact.Redactor` before it is stored, streamed or returned.
 - **Config**: env vars only (see `.env.example`); add new vars to `.env.example` and `config.go`
   validation together. Required connection strings have no defaults.
 - **Docs**: record non-obvious choices in `docs/decisions.md`; keep this file and README accurate.

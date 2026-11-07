@@ -24,6 +24,7 @@ type Service struct {
 	keyring *secrets.Keyring
 	limits  domain.Limits
 	logger  *slog.Logger
+	runs    *runDeps // set by EnableRuns
 }
 
 // New returns a Service.

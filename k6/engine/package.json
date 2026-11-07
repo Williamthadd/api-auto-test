@@ -1,0 +1,9 @@
+{
+  "name": "@aat/k6-engine",
+  "private": true,
+  "description": "Portable engine modules are unit-tested with `node --test` (k6 ignores this file).",
+  "type": "module",
+  "scripts": {
+    "test": "node --test test/"
+  }
+}

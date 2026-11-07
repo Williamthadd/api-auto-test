@@ -13,10 +13,12 @@ import (
 
 // api holds the resource handlers.
 type api struct {
-	svc     *service.Service
-	authn   authn.Authenticator
-	logger  *slog.Logger
-	limiter *userLimiter
+	svc       *service.Service
+	authn     authn.Authenticator
+	logger    *slog.Logger
+	limiter   *userLimiter
+	events    RunEvents
+	wsOrigins []string
 }
 
 type listResponse[T any] struct {
@@ -82,6 +84,7 @@ func (h *api) registerRoutes(v1 *gin.RouterGroup) {
 	ws.PUT("/requests/:id", h.handle(h.updateRequest))
 	ws.DELETE("/requests/:id", h.handle(h.deleteRequest))
 	ws.POST("/requests/:id/move", h.handle(h.moveRequest))
+	ws.POST("/requests/:id/send", h.handle(h.sendRequest))
 	ws.POST("/requests/:id/duplicate", h.handle(h.duplicateRequest))
 
 	ws.GET("/environments", h.handle(h.listEnvironments))
@@ -107,6 +110,14 @@ func (h *api) registerRoutes(v1 *gin.RouterGroup) {
 	ws.GET("/datasets/:id", h.handle(h.getDataset))
 	ws.GET("/datasets/:id/preview", h.handle(h.previewDataset))
 	ws.DELETE("/datasets/:id", h.handle(h.deleteDataset))
+
+	ws.POST("/runs", h.handle(h.startRun))
+	ws.GET("/runs", h.handle(h.listRuns))
+	ws.GET("/runs/:runId", h.handle(h.getRun))
+	ws.GET("/runs/:runId/metrics", h.handle(h.runMetrics))
+	ws.GET("/runs/:runId/logs", h.handle(h.runLogs))
+	ws.POST("/runs/:runId/abort", h.handle(h.abortRun))
+	ws.GET("/runs/:runId/stream", h.streamRun)
 
 	admin := authed.Group("/admin", h.requireAdmin)
 	admin.PUT("/workspaces/:workspaceId/quota", h.handle(h.adminUpdateQuota))

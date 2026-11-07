@@ -17,6 +17,7 @@ import (
 	"github.com/williamthadd/api-auto-test/apps/api/internal/authn"
 	"github.com/williamthadd/api-auto-test/apps/api/internal/config"
 	"github.com/williamthadd/api-auto-test/apps/api/internal/database"
+	"github.com/williamthadd/api-auto-test/apps/api/internal/guard"
 	"github.com/williamthadd/api-auto-test/apps/api/internal/httpapi"
 	"github.com/williamthadd/api-auto-test/apps/api/internal/logging"
 	"github.com/williamthadd/api-auto-test/apps/api/internal/queue"
@@ -65,7 +66,18 @@ func run() error {
 	}
 	defer func() { _ = rdb.Close() }()
 
+	g, err := guard.New(cfg.AllowPrivateTargets, cfg.GuardBlockedCIDRs, nil)
+	if err != nil {
+		return err
+	}
+	q := queue.NewQueue(rdb, "")
 	svc := service.New(repository.NewStore(db), cfg.Keyring, cfg.Limits, logger)
+	svc.EnableRuns(q, g, service.RunPolicy{
+		RequireAllowlist: cfg.RequireAllowlist, RunsDisabled: cfg.RunsDisabled, DebugTimeout: cfg.DebugTimeout,
+	})
+	if cfg.AllowPrivateTargets {
+		logger.Warn("ALLOW_PRIVATE_TARGETS=true: runs may target private and loopback addresses")
+	}
 	if cfg.AuthMode == config.AuthModeDev {
 		if err := provisionDev(ctx, svc); err != nil {
 			// Not fatal: MySQL may still be starting; the first request retries user creation.
@@ -83,6 +95,7 @@ func run() error {
 		Workers:       queue.NewWorkerRegistry(rdb, ""),
 		Service:       svc,
 		Authenticator: authenticator,
+		Events:        q,
 	})
 	srv := httpapi.NewServer(cfg.HTTPAddr, router, logger)
 

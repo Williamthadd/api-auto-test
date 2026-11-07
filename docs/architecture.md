@@ -53,16 +53,29 @@ domain    types + validation + errors; JSON tags = API shapes (docs/api.md)
 repository  sqlc-generated queries (queries/*.sql) + Store.Tx; every query scoped by workspace_id
 ```
 
-## Current state (phase 1)
+## Current state (phase 2)
 
 | Piece | Status |
 | --- | --- |
-| API | everything from phase 0, plus dev auth, workspaces and members, quotas, allowlist, audit log, CRUD for collections, requests, environments, auth profiles, load profiles and datasets ([api.md](api.md)) |
-| Secrets | AES-256-GCM keyring with rotation (`cmd/admin`); write-only over HTTP |
-| Worker | heartbeat only. Job processing arrives in phase 2 |
-| Migrations | `000001_init` (base), `000002_extend_core`, `000003_datasets_runs` |
-| Web | phase 0 shell (system status). The request editor arrives in phase 3 |
-| Testbed | `/healthz`, `/echo` |
+| API | CRUD (phase 1) plus runs: start (guard, allowlist, quotas), list, detail with summary, per-second metrics, logs, abort, live WebSocket stream, debug Send ([api.md](api.md)) |
+| Worker | load and debug slots, claim → plan → isolated run dir → k6 → per-second aggregation → summary, with heartbeat, abort, timeout and a reaper |
+| Engine | `k6/engine`: REST, with auth none/bearer/basic/api_key, templates and built-ins, checks, think time, debug output |
+| Testbed | REST CRUD, slow/flaky/status/redirect endpoints, bearer/basic/API-key protected endpoints, request log |
+| Web | phase 0 shell. The request editor and dashboards arrive in phase 3 |
+
+### Inside a run (worker)
+
+```
+claim (UPDATE … WHERE status='queued')
+  → runplan.Build: config.json (no secrets) · k6 args (security flags) · env (AAT_SECRET_* only)
+  → run dir 0700: main.js + engine modules · config.json · hooks.js (stub until phase 5)
+  → runner.Local: k6 run --out json=metrics.json --console-output console.log --blacklist-ip …
+        ├─ tail metrics.json → k6out.Aggregator → run_metrics + Redis pub/sub (every second)
+        ├─ heartbeat (5 s): runs.heartbeat_at, polls abort_requested_at
+        └─ control:<id> "abort" → SIGINT (graceful) → SIGKILL after grace
+  → summary.json (handleSummary) → run_summaries · console.log → run_logs / debug result (masked)
+  → status from abort/timeout/exit code · rm -r run dir
+```
 
 ## Runner abstraction (phase 2+)
 

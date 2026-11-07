@@ -35,6 +35,7 @@ jobs:
     env:
       AAT_TEST_MYSQL_DSN: root:ci-root-password@tcp(127.0.0.1:3306)/
       AAT_TEST_REDIS_URL: redis://127.0.0.1:6379/15
+      AAT_TEST_TESTBED_URL: http://127.0.0.1:8090
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
@@ -43,11 +44,16 @@ jobs:
           cache-dependency-path: |
             apps/api/go.sum
             testbed/go.mod
-      - name: Install tools
+      - name: Install tools (golangci-lint, sqlc, k6)
         run: make tools
       - name: Lint
         run: make lint-go
-      - name: Test (unit + integration)
+      - name: Start testbed
+        run: |
+          (cd testbed && go build -o ../bin/testbed .)
+          ./bin/testbed -addr 127.0.0.1:8090 &
+          for i in $(seq 1 30); do ./bin/testbed -healthcheck -addr 127.0.0.1:8090 && break; sleep 1; done
+      - name: Test (unit + integration + end-to-end k6)
         run: make test-go
 
   web:
@@ -67,6 +73,8 @@ jobs:
         run: make lint-web
       - name: Test
         run: make test-web
+      - name: Test k6 engine modules
+        run: make test-engine
       - name: Build
         run: npm run build
         working-directory: apps/web

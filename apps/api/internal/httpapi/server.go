@@ -27,6 +27,8 @@ type Deps struct {
 	// the health endpoints are mounted (used by tests of the middleware).
 	Service       *service.Service
 	Authenticator authn.Authenticator
+	// Events enables the live run stream (WebSocket).
+	Events RunEvents
 }
 
 // WorkerHeartbeatWindow is how recent a worker heartbeat must be to count as alive.
@@ -63,8 +65,9 @@ func NewRouter(d Deps) *gin.Engine {
 	v1 := r.Group("/api/v1")
 	v1.GET("/health", h.details)
 	if d.Service != nil && d.Authenticator != nil {
-		a := &api{svc: d.Service, authn: d.Authenticator, logger: d.Logger,
-			limiter: newUserLimiter(d.Config.RateLimitRPS, d.Config.RateLimitBurst)}
+		a := &api{svc: d.Service, authn: d.Authenticator, logger: d.Logger, events: d.Events,
+			limiter:   newUserLimiter(d.Config.RateLimitRPS, d.Config.RateLimitBurst),
+			wsOrigins: originHosts(d.Config.CORSAllowedOrigins)}
 		a.registerRoutes(v1)
 	}
 

@@ -52,6 +52,8 @@ func respondError(c *gin.Context, logger *slog.Logger, err error) {
 		re  *requestError
 		ve  *domain.ValidationError
 		mbe *http.MaxBytesError
+		pe  *domain.PolicyError
+		ue  *domain.UnavailableError
 	)
 	switch {
 	case errors.As(err, &re):
@@ -62,6 +64,14 @@ func respondError(c *gin.Context, logger *slog.Logger, err error) {
 		c.JSON(http.StatusBadRequest, ErrorBody{Error: ErrorDetail{
 			Code: "validation_failed", Message: "some fields are invalid", RequestID: RequestIDFrom(c), Fields: ve.Fields,
 		}})
+	case errors.As(err, &pe):
+		writeError(c, http.StatusForbidden, pe.Code, pe.Message)
+	case errors.As(err, &ue):
+		status := http.StatusServiceUnavailable
+		if ue.Code == "debug_timeout" {
+			status = http.StatusGatewayTimeout
+		}
+		writeError(c, status, ue.Code, ue.Message)
 	case errors.Is(err, domain.ErrNotFound):
 		writeError(c, http.StatusNotFound, "not_found", err.Error())
 	case errors.Is(err, domain.ErrForbidden):

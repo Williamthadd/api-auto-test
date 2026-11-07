@@ -1,14 +1,31 @@
 # k6 engine
 
-The fixed k6 scripts that execute every run and every debug Send. They arrive in phase 2:
-`main.js`, `protocols/`, `auth.js`, `helpers.js`, `vars.js`.
+The fixed k6 scripts that execute every run and every debug Send. The worker copies them
+**verbatim** into an isolated per-run directory, next to:
 
-Contract (see [docs/architecture.md](../../docs/architecture.md)):
+- `config.json`: non-secret run data (request with `{{templates}}` intact, auth type and
+  non-secret config, non-secret variables, k6 `options`), plus the *names* of the
+  `AAT_SECRET_*` environment variables that hold secrets
+- `hooks.js`: the user's hooks module (phase 5), or an empty stub
 
-- The worker **copies** these files into an isolated per-run directory next to a generated
-  `config.json` (non-secret run data), an optional `hooks.js` (the user's script, verbatim, as its own
-  module) and dataset files.
-- These files are never string-interpolated with user input. All templating (`{{var}}`) happens at
-  runtime in `vars.js`.
-- Secrets reach the engine only through `AAT_SECRET_<NAME>` environment variables.
-- Only k6 built-in modules are used. No runtime network imports (no `jslib.k6.io`).
+| File | Role | Runtime |
+| --- | --- | --- |
+| `main.js` | entry point: options from config, one request per iteration, checks, think time, `handleSummary` → `summary.json` | k6 |
+| `vars.js` | `{{var}}` resolution (hook vars → dataset → env → secrets) and the built-ins `$uuid`, `$timestamp`, `$randomInt(a,b)`, … | portable |
+| `random.js` | random helpers | portable |
+| `jsonpath.js` | `$.a[0]['b']` subset, deep equality | portable |
+| `checks.js` | request checks (default: status is 2xx) | portable |
+| `request.js` | URL, query, header, cookie and form building | portable |
+| `auth.js` | none / bearer / basic / api_key (phase 4 adds OAuth2, digest, login flow, cookies) | k6 |
+| `protocols/rest.js` | HTTP via `k6/http` | k6 |
+| `debug.js` | `__AAT_DEBUG__ {json}` lines for debug sends (the worker masks secrets and truncates) | k6 |
+
+Rules:
+
+- Never generate or interpolate JS from user input. Everything flows through `config.json`.
+- Use only k6 built-in modules. No network imports (`jslib.k6.io`).
+- Keep the portable modules free of k6 imports. They're tested with `make test-engine`
+  (`node --test test/`). The k6-specific parts are covered by the end-to-end tests in
+  `apps/api/internal/e2e`.
+- Values are substituted verbatim (no JSON escaping). Unresolved templates stay literal and are
+  reported as warnings in debug sends.

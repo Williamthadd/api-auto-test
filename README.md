@@ -3,10 +3,11 @@
 Design API requests Postman-style (REST, GraphQL, WebSocket) and run **load, stress, spike and soak
 tests** against them with [k6](https://k6.io). Self-hostable: Go API + worker, React UI, MySQL, Redis.
 
-> Status: **phase 1 (data layer)**. The REST API supports workspaces, members, collections, requests
-> (REST, GraphQL and WebSocket definitions), environments with encrypted secrets, auth profiles,
-> load profiles, datasets, quotas, the target allowlist and an audit log ([docs/api.md](docs/api.md)).
-> The request editor UI and test runs arrive in later phases (see [docs/PROMPT.md](docs/PROMPT.md) §10).
+> Status: **phase 2 (engine)**. Through the HTTP API ([docs/api.md](docs/api.md)) you can define
+> requests, environments with encrypted secrets, and auth profiles. You can **Send** a REST request
+> once through the k6 engine, or **run load tests** with live per-second metrics over a WebSocket,
+> thresholds, abort and summaries. The SSRF guard, quotas and the allowlist are enforced. The web
+> UI arrives in phase 3 (see [docs/PROMPT.md](docs/PROMPT.md) §10).
 
 ## Prerequisites
 
@@ -14,7 +15,7 @@ tests** against them with [k6](https://k6.io). Self-hostable: Go API + worker, R
 - Node.js 24+ (26 recommended, see `apps/web/.nvmrc`)
 - Docker with Compose v2
 - GNU make and bash (the macOS defaults are fine)
-- k6 (from phase 2)
+- k6 is optional: `make dev` / `make tools` builds the pinned, unmodified k6 into `./bin`
 
 ## Quick start
 
@@ -25,18 +26,22 @@ make dev
 This creates `.env` from `.env.example` if needed (and generates a local `APP_ENCRYPTION_KEY`),
 installs web dependencies, starts MySQL, Redis and the testbed in Docker, applies migrations, builds
 the Go binaries, then runs the API, worker and Vite dev server together. Ctrl-C stops all of them.
-In dev mode every request is authenticated as a local user who owns a "Dev Workspace". Try:
+In dev mode every request is authenticated as a local user who owns a "Dev Workspace". Try (uses `jq`):
 
 ```sh
-curl -s http://127.0.0.1:8088/api/v1/me
-curl -s http://127.0.0.1:8088/api/v1/workspaces/1/collections
+API=http://127.0.0.1:8088/api/v1/workspaces/1; J='Content-Type: application/json'
+COL=$(curl -s -H "$J" -X POST $API/collections -d '{"name":"Testbed"}' | jq .id)
+REQ=$(curl -s -H "$J" -X POST $API/requests -d "{\"collectionId\":$COL,\"name\":\"items\",\"url\":\"http://127.0.0.1:8090/items\"}" | jq .id)
+curl -s -H "$J" -X POST $API/requests/$REQ/send | jq .response.status          # one request through k6
+curl -s -H "$J" -X POST $API/runs -d "{\"requestId\":$REQ,\"load\":{\"kind\":\"load\",\"spec\":{\"executor\":\"constant-vus\",\"vus\":5,\"durationSec\":10}}}" | jq .id
+curl -s $API/runs | jq '.items[0] | {id, status}'                              # then GET $API/runs/<id>
 ```
 
 | URL | What |
 | --- | --- |
 | http://localhost:5173 | Web app (the System status panel should show MySQL, Redis and 1 worker as healthy) |
 | http://127.0.0.1:8088/api/v1/health | API health (JSON) |
-| http://127.0.0.1:8090/echo | Testbed echo endpoint |
+| http://127.0.0.1:8090/echo | Testbed echo endpoint ([testbed/README.md](testbed/README.md)) |
 
 The ports avoid common local clashes and are all bound to 127.0.0.1. Change them in `.env`.
 

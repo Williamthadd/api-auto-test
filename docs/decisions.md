@@ -197,3 +197,127 @@ Domain rules have table-driven unit tests.
 
 Meta holds ids, keys and names, never values. `audit_logs` has no foreign keys, so history
 survives deletions. `run.start` and `run.abort` arrive in phase 2.
+
+## Phase 2 — Engine, runner, testbed, debug Send (2026-11-07)
+
+**D37. k6 v1.8.2 is installed with `go install` into `./bin` (`make tools` / `make k6`).**
+It's built unmodified from upstream source, so the version is pinned with the other tools and
+the AGPL obligations are simple (docs/licenses.md). The worker looks for `K6_BIN`, then `PATH`,
+then `./bin/k6`.
+
+**D38. Security-relevant k6 settings go on the command line, not in script options.** CLI flags
+take precedence over anything `options` sets: `--blacklist-ip` (guard CIDRs),
+`--address ""` (no REST API server, so concurrent runs don't clash on port 6565),
+`--no-usage-report`, `--system-tags`, `--log-format json`, `--console-output`.
+`--summary-mode=disabled` also disables `--summary-export`, so the engine writes `summary.json`
+from `handleSummary` instead.
+
+**D39. The k6 process environment is built from scratch.** It contains only
+`K6_NO_USAGE_REPORT` and the run's `AAT_SECRET_*` variables. k6 exposes the whole process
+environment to scripts as `__ENV`, so inheriting the worker's environment would leak
+`MYSQL_DSN` and `APP_ENCRYPTION_KEY` to user scripts. `config.json` maps secret names to these
+variable names (`AAT_SECRET_V<n>` for environments, `AAT_SECRET_A<n>` for auth profiles) and
+never contains values. k6's own `k6/secrets` sources were rejected: the only non-network one,
+`file`, would put secrets on disk, which the spec forbids.
+
+**D40. SSRF defense has two layers.**
+1. Before queueing, the API resolves the target host and refuses any blocked address
+   (`target_blocked`, HTTP 403, with the reason).
+2. The same CIDRs go to k6 as `--blacklist-ip`, which k6 checks at connect time for every
+   request, redirect hop and DNS answer. That defeats DNS rebinding and open redirects;
+   verified end to end with a testbed redirect to 169.254.169.254.
+
+The default list covers loopback, link-local/metadata, RFC 1918, CGNAT, unspecified, multicast,
+benchmarking, reserved, ULA and NAT64. `GUARD_BLOCKED_CIDRS` adds more.
+`ALLOW_PRIVATE_TARGETS` defaults to true in development (the testbed runs on loopback) and
+false in production.
+
+**D41. The target host must be knowable before the run.** The URL's scheme and host may only
+use non-secret environment variables. `{{$...}}` built-ins, secrets and unknown variables are
+rejected there, because the guard and the allowlist have to check the real host.
+
+**D42. The queue is Redis lists of run ids; MySQL is the source of truth.** There are separate
+lists for `load` and `debug`, so a long test never blocks a Send. Each worker has its own load
+slots and debug slots. A worker claims a run with an atomic `UPDATE … WHERE status='queued'`,
+so duplicate queue entries are harmless. The reaper re-enqueues runs that stay queued for more
+than 30 s and fails running runs whose heartbeat is older than 60 s ("worker stopped
+responding"). Runs are never resumed.
+
+**D43. Quotas are checked inside the run-creation transaction**, under
+`SELECT … FOR UPDATE` on the workspace's quota row, so concurrent starts can't exceed
+`maxConcurrentRuns`. The checks are peak VUs, total duration, active runs, and runs since
+00:00 UTC. A rejection is `quota_exceeded` (HTTP 403) and names the limit, the allowed value
+and the requested value. Debug sends are excluded from quotas; the API rate limit covers them.
+
+**D44. Abort.** Aborting a queued run marks it aborted directly. For a running run the API sets
+`abort_requested_at` and publishes on `control:<id>`. The worker listens for that message and
+also polls the flag on every heartbeat (5 s), so a missed message only delays the abort. It then
+sends SIGINT to k6's process group. k6 stops gracefully (exit 105) and still writes its summary,
+so aborted runs keep partial results. SIGKILL follows after a grace period. A wall-clock timeout
+(test duration + graceful stop + 3 min, capped by `MAX_RUN_DURATION`) takes the same path and
+ends as `error`.
+
+**D45. Status mapping.**
+
+| Situation | Status |
+| --- | --- |
+| Abort requested | `aborted` |
+| Worker shut down during the run | `error` |
+| Timeout | `error` |
+| Exit 0 | `passed` |
+| Exit 99 (thresholds crossed) | `failed` |
+| Any other exit code | `error`, with the k6 error message (masked) |
+
+A debug send is `failed` if any check failed and `error` if the engine threw.
+
+**D46. Metrics.** The worker tails k6's `--out json` file (polling, so it also works with a
+shared volume in a future Docker runner). It aggregates per second relative to the first point;
+a bucket closes 2 s after newer points arrive. Each second records VUs, requests, failures,
+average and p95 latency, error rate, checks, bytes and status-code counts. Seconds without
+traffic are emitted as zero rows so charts stay continuous. Closed seconds go to `run_metrics`
+and to Redis pub/sub.
+
+`run_summaries` holds normalized values from `handleSummary`. Its `raw_summary` column keeps
+k6's complete summary data, masked. The end-of-test summary has no status codes or VU
+timeline, so those come from the aggregated stream.
+
+**D47. Masking.** Every captured string (debug request and response, logs, errors, raw summary)
+goes through a redactor seeded with the run's secret values. It also masks their URL-encoded and
+base64 forms and the combined Basic-auth credential. Bodies are masked *before* truncation; the
+engine sends 4 KiB more than the limit so a secret can't be cut in half at the boundary.
+
+**D48. Debug Send.** `POST …/requests/:id/send` creates a run of kind `debug` and waits up to
+`DEBUG_TIMEOUT` (default 30 s) plus a margin for the worker's result, which comes back on a
+short-lived Redis list. The body may include unsaved editor state (`request`); auth inheritance
+still follows the saved request's collection. On timeout the run is aborted if it is still
+queued, and the API answers 504 `debug_timeout`. Debug runs don't appear in the default run
+history (`?kind=debug` lists them) and aren't audited, to keep the audit log meaningful.
+
+**D49. Engine layout.**
+- `vars.js`, `random.js`, `jsonpath.js`, `checks.js`, `request.js` are portable and
+  unit-tested with Node (`make test-engine`).
+- `auth.js`, `protocols/rest.js`, `debug.js`, `main.js` use k6 modules and are covered by the
+  e2e tests.
+- Unresolved `{{templates}}` stay literal, as in Postman, and are reported as warnings in
+  debug sends.
+- With no configured checks, the default check is "status is 2xx". Duplicate check names get a
+  `#n` suffix.
+- Response bodies are only read (`responseType: 'text'`) for debug sends and when a body-based
+  check needs them.
+
+**D50. The live stream is a WebSocket at `GET …/runs/:runId/stream`** (coder/websocket). It
+subscribes first, then sends the current status and stored history, then forwards live events,
+so late joiners see no gap. It closes after the final status, which includes the summary.
+Cross-origin upgrades are limited to the configured CORS origins. The server's read/write
+deadlines are cleared for this connection only.
+
+**D51. Phase 2 engine scope.** REST only, with auth types none, bearer, basic and api_key.
+Starting a run with GraphQL or WebSocket, or with digest, OAuth2, login-flow or cookie-session
+auth, returns a validation error that names the phase that adds it. `k6 inspect` validation of
+`hooks.js` comes with custom scripts in phase 5; until then the worker writes an empty hooks
+stub.
+
+**D52. End-to-end tests** (`internal/e2e`) run the API in-process, a worker using the real k6
+binary, MySQL, Redis and the testbed. They skip unless k6 and `AAT_TEST_TESTBED_URL` are
+available. CI builds k6 and runs the testbed binary in the background. The testbed keeps a
+bounded request log (`/_testbed/requests`) so tests can check what the target actually received.

@@ -27,6 +27,8 @@ type Limits struct {
 	MaxStoredBodyBytes int // request body / GraphQL query / variables
 	MaxDatasetBytes    int
 	MaxWSPayloadBytes  int
+	MaxDebugBodyBytes  int // response body returned by a debug send
+	MaxRunLogLines     int // captured script/engine log lines per run
 }
 
 // DefaultLimits returns the limits used when configuration does not override them.
@@ -36,6 +38,8 @@ func DefaultLimits() Limits {
 		MaxStoredBodyBytes: 1 << 20,
 		MaxDatasetBytes:    5 << 20,
 		MaxWSPayloadBytes:  64 << 10,
+		MaxDebugBodyBytes:  256 << 10,
+		MaxRunLogLines:     2000,
 	}
 }
 

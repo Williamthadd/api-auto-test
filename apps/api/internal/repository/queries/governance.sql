@@ -40,3 +40,10 @@ SELECT * FROM audit_logs
 WHERE workspace_id = sqlc.arg('workspace_id') AND id < sqlc.arg('before_id')
 ORDER BY id DESC
 LIMIT ?;
+
+-- name: GetQuotaForUpdate :one
+-- Locks the quota row so concurrent run starts in one workspace serialize.
+SELECT * FROM workspace_quotas WHERE workspace_id = ? FOR UPDATE;
+
+-- name: GetVerifiedAllowlistEntry :one
+SELECT * FROM target_allowlist WHERE workspace_id = ? AND host = ? AND verified_at IS NOT NULL;

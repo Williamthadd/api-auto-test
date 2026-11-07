@@ -10,8 +10,10 @@ import (
 	"fmt"
 	"log/slog"
 	"math"
+	"net/netip"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -60,6 +62,19 @@ type Config struct {
 	// RateLimitRPS / RateLimitBurst bound API requests per user.
 	RateLimitRPS   float64
 	RateLimitBurst int
+
+	// Run execution and safety policy.
+	AllowPrivateTargets bool     // ALLOW_PRIVATE_TARGETS: let runs hit private/loopback addresses
+	RequireAllowlist    bool     // REQUIRE_TARGET_ALLOWLIST: target hosts must be verified
+	RunsDisabled        bool     // RUNS_DISABLED: global kill switch
+	GuardBlockedCIDRs   []string // GUARD_BLOCKED_CIDRS: extra ranges (e.g. cluster networks)
+	K6Binary            string   // K6_BIN
+	EngineDir           string   // ENGINE_DIR: k6/engine scripts copied into each run dir
+	WorkDir             string   // RUN_WORK_DIR: parent of per-run temp dirs
+	WorkerLoadSlots     int      // concurrent load runs per worker
+	WorkerDebugSlots    int      // concurrent debug sends per worker
+	DebugTimeout        time.Duration
+	MaxRunDuration      time.Duration
 }
 
 // IsProduction reports whether the process runs with production defaults.
@@ -80,6 +95,10 @@ func (c Config) LogValue() slog.Value {
 		slog.Int("max_dataset_bytes", c.Limits.MaxDatasetBytes),
 		slog.Int("max_script_bytes", c.Limits.MaxScriptBytes),
 		slog.Float64("rate_limit_rps", c.RateLimitRPS),
+		slog.Bool("allow_private_targets", c.AllowPrivateTargets),
+		slog.Bool("require_allowlist", c.RequireAllowlist),
+		slog.Bool("runs_disabled", c.RunsDisabled),
+		slog.String("k6_bin", c.K6Binary),
 	)
 }
 
@@ -198,6 +217,8 @@ func FromLookup(lookup LookupFunc) (Config, error) {
 		{"MAX_SCRIPT_BYTES", &cfg.Limits.MaxScriptBytes, 4 << 20},
 		{"MAX_STORED_BODY_BYTES", &cfg.Limits.MaxStoredBodyBytes, 8 << 20},
 		{"MAX_WS_PAYLOAD_BYTES", &cfg.Limits.MaxWSPayloadBytes, 4 << 20},
+		{"MAX_DEBUG_BODY_BYTES", &cfg.Limits.MaxDebugBodyBytes, 4 << 20},
+		{"MAX_RUN_LOG_LINES", &cfg.Limits.MaxRunLogLines, 100_000},
 	} {
 		n, err := parsePositiveInt(get(l.name), l.name, int64(*l.dst))
 		if err == nil && n > l.max {
@@ -223,6 +244,66 @@ func FromLookup(lookup LookupFunc) (Config, error) {
 		errs = append(errs, err)
 	}
 	cfg.RateLimitBurst = int(burst)
+
+	boolVar := func(name string, def bool) bool {
+		v := strings.ToLower(get(name))
+		switch v {
+		case "":
+			return def
+		case "1", "true", "yes", "on":
+			return true
+		case "0", "false", "no", "off":
+			return false
+		}
+		errs = append(errs, fmt.Errorf("%s: must be true or false, got %q", name, v))
+		return def
+	}
+	cfg.AllowPrivateTargets = boolVar("ALLOW_PRIVATE_TARGETS", !prod)
+	cfg.RequireAllowlist = boolVar("REQUIRE_TARGET_ALLOWLIST", prod)
+	cfg.RunsDisabled = boolVar("RUNS_DISABLED", false)
+	if raw := get("GUARD_BLOCKED_CIDRS"); raw != "" {
+		for c := range strings.SplitSeq(raw, ",") {
+			c = strings.TrimSpace(c)
+			if c == "" {
+				continue
+			}
+			if _, err := netip.ParsePrefix(c); err != nil {
+				errs = append(errs, fmt.Errorf("GUARD_BLOCKED_CIDRS: %q is not a CIDR", c))
+				continue
+			}
+			cfg.GuardBlockedCIDRs = append(cfg.GuardBlockedCIDRs, c)
+		}
+	}
+	cfg.K6Binary = orDefault(get("K6_BIN"), "k6")
+	cfg.EngineDir = orDefault(get("ENGINE_DIR"), "k6/engine")
+	cfg.WorkDir = orDefault(get("RUN_WORK_DIR"), filepath.Join(os.TempDir(), "aat-runs"))
+	for _, n := range []struct {
+		name string
+		dst  *int
+		def  int64
+		max  int64
+	}{
+		{"WORKER_LOAD_SLOTS", &cfg.WorkerLoadSlots, 2, 64},
+		{"WORKER_DEBUG_SLOTS", &cfg.WorkerDebugSlots, 4, 64},
+	} {
+		v, err := parsePositiveInt(get(n.name), n.name, n.def)
+		if err == nil && v > n.max {
+			err = fmt.Errorf("%s: must be at most %d", n.name, n.max)
+		}
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		*n.dst = int(v)
+	}
+	cfg.DebugTimeout, err = parseDuration(get("DEBUG_TIMEOUT"), "DEBUG_TIMEOUT", 30*time.Second)
+	if err != nil {
+		errs = append(errs, err)
+	}
+	cfg.MaxRunDuration, err = parseDuration(get("MAX_RUN_DURATION"), "MAX_RUN_DURATION", 170*time.Hour)
+	if err != nil {
+		errs = append(errs, err)
+	}
 
 	if len(errs) > 0 {
 		return Config{}, fmt.Errorf("invalid configuration: %w", errors.Join(errs...))

@@ -19,6 +19,9 @@ GOLANGCI_LINT_STAMP   := $(BIN)/.golangci-lint-$(GOLANGCI_LINT_VERSION)
 SQLC_VERSION          := v1.31.1
 SQLC                  := $(BIN)/sqlc
 SQLC_STAMP            := $(BIN)/.sqlc-$(SQLC_VERSION)
+# k6 is AGPL-3.0: installed unmodified from upstream source (docs/licenses.md).
+K6_VERSION            := v1.8.2
+K6_STAMP              := $(BIN)/.k6-$(K6_VERSION)
 
 WEB_DEPS_STAMP := $(WEB)/node_modules/.package-lock.json
 
@@ -46,7 +49,15 @@ env: ## Create .env from .env.example if missing/empty; generate APP_ENCRYPTION_
 	fi
 
 .PHONY: tools
-tools: $(GOLANGCI_LINT_STAMP) $(SQLC_STAMP) ## Install pinned dev tools into ./bin
+tools: $(GOLANGCI_LINT_STAMP) $(SQLC_STAMP) $(K6_STAMP) ## Install pinned dev tools (golangci-lint, sqlc, k6) into ./bin
+
+.PHONY: k6
+k6: $(K6_STAMP) ## Install the pinned k6 binary into ./bin
+
+$(K6_STAMP):
+	@mkdir -p $(BIN)
+	GOBIN=$(BIN) go install go.k6.io/k6@$(K6_VERSION)
+	@rm -f $(BIN)/.k6-* && touch $@
 
 $(GOLANGCI_LINT_STAMP):
 	@mkdir -p $(BIN)
@@ -72,7 +83,7 @@ $(WEB_DEPS_STAMP): $(WEB)/package.json $(WEB)/package-lock.json
 ##@ Development
 
 .PHONY: dev
-dev: env web-deps infra-up migrate-up build-go ## Start infra, migrate, then run api + worker + web
+dev: env web-deps $(K6_STAMP) infra-up migrate-up build-go ## Start infra, migrate, then run api + worker + web
 	./scripts/dev.sh
 
 .PHONY: infra-up
@@ -155,19 +166,23 @@ build-web: web-deps ## Type-check and build the web bundle
 ##@ Quality
 
 .PHONY: test
-test: test-go test-web ## Run unit tests (integration tests skip unless AAT_TEST_* is set)
+test: test-go test-engine test-web ## Run unit tests (integration tests skip unless AAT_TEST_* is set)
 
 .PHONY: test-go
 test-go:
 	@for m in $(GO_MODULES); do echo "==> go test $$m"; (cd $$m && go test -race -count=1 ./...) || exit 1; done
+
+.PHONY: test-engine
+test-engine: ## Unit-test the portable k6 engine modules with Node
+	cd k6/engine && node --test test/
 
 .PHONY: test-web
 test-web: web-deps
 	npm --prefix $(WEB) test
 
 .PHONY: test-integration
-test-integration: infra-up ## Run all Go tests including MySQL/Redis integration tests
-	@for m in $(GO_MODULES); do echo "==> go test (integration) $$m"; (cd $$m && $(WITH_ENV) go test -race -count=1 ./...) || exit 1; done
+test-integration: infra-up $(K6_STAMP) ## Run all Go tests incl. MySQL/Redis and end-to-end k6 tests
+	@for m in $(GO_MODULES); do echo "==> go test (integration) $$m"; (cd $$m && AAT_TEST_TESTBED_URL=$${AAT_TEST_TESTBED_URL:-http://127.0.0.1:8090} $(WITH_ENV) go test -race -count=1 ./...) || exit 1; done
 
 .PHONY: lint
 lint: lint-go lint-web ## Run all linters and format checks
@@ -181,11 +196,13 @@ lint-web: web-deps
 	npm --prefix $(WEB) run lint
 	npm --prefix $(WEB) run format:check
 	npm --prefix $(WEB) run typecheck
+	$(WEB)/node_modules/.bin/prettier --check 'k6/engine/**/*.js'
 
 .PHONY: fmt
 fmt: tools web-deps ## Format Go and web sources
 	@for m in $(GO_MODULES); do (cd $$m && $(GOLANGCI_LINT) fmt ./...) || exit 1; done
 	npm --prefix $(WEB) run format
+	$(WEB)/node_modules/.bin/prettier --write 'k6/engine/**/*.js'
 
 .PHONY: clean
 clean: ## Remove build output (keeps tools and node_modules)

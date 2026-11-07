@@ -101,6 +101,48 @@ func (q *Queries) GetQuota(ctx context.Context, workspaceID uint64) (WorkspaceQu
 	return i, err
 }
 
+const getQuotaForUpdate = `-- name: GetQuotaForUpdate :one
+SELECT workspace_id, max_vus, max_duration_sec, max_concurrent_runs, max_runs_per_day FROM workspace_quotas WHERE workspace_id = ? FOR UPDATE
+`
+
+// Locks the quota row so concurrent run starts in one workspace serialize.
+func (q *Queries) GetQuotaForUpdate(ctx context.Context, workspaceID uint64) (WorkspaceQuota, error) {
+	row := q.db.QueryRowContext(ctx, getQuotaForUpdate, workspaceID)
+	var i WorkspaceQuota
+	err := row.Scan(
+		&i.WorkspaceID,
+		&i.MaxVus,
+		&i.MaxDurationSec,
+		&i.MaxConcurrentRuns,
+		&i.MaxRunsPerDay,
+	)
+	return i, err
+}
+
+const getVerifiedAllowlistEntry = `-- name: GetVerifiedAllowlistEntry :one
+SELECT id, workspace_id, host, verify_method, verify_token, verified_at, created_at FROM target_allowlist WHERE workspace_id = ? AND host = ? AND verified_at IS NOT NULL
+`
+
+type GetVerifiedAllowlistEntryParams struct {
+	WorkspaceID uint64
+	Host        string
+}
+
+func (q *Queries) GetVerifiedAllowlistEntry(ctx context.Context, arg GetVerifiedAllowlistEntryParams) (TargetAllowlist, error) {
+	row := q.db.QueryRowContext(ctx, getVerifiedAllowlistEntry, arg.WorkspaceID, arg.Host)
+	var i TargetAllowlist
+	err := row.Scan(
+		&i.ID,
+		&i.WorkspaceID,
+		&i.Host,
+		&i.VerifyMethod,
+		&i.VerifyToken,
+		&i.VerifiedAt,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
 const insertAuditLog = `-- name: InsertAuditLog :exec
 
 INSERT INTO audit_logs (workspace_id, user_id, action, entity_type, entity_id, meta, ip)

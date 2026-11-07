@@ -7,8 +7,12 @@ API Auto Test uses k6 only as an **unmodified, separately installed binary** tha
 a child process. k6 source is not linked, vendored, patched or bundled. The fixed engine scripts in
 `k6/engine/` are this project's own JavaScript, executed by k6 as input.
 
-If a future container image ships k6, it must ship the unmodified upstream binary together with its
-license and a pointer to its source. Do not distribute a modified k6.
+For development and CI, `make tools` builds k6 v1.8.2 from the unmodified upstream module
+(`go install go.k6.io/k6@v1.8.2`) into `./bin`. That binary is not committed. If a future container
+image ships k6, it must ship the unmodified upstream binary together with its license and a pointer
+to its source. Do not distribute a modified k6.
+
+Other dependencies added in phase 2: coder/websocket (ISC) and oklog/ulid (Apache-2.0).
 
 ## Runtime dependencies (summary)
 

@@ -122,6 +122,36 @@ func TestFromLookup(t *testing.T) {
 			},
 		},
 		{
+			name: "run policy defaults follow APP_ENV",
+			env:  map[string]string{"APP_ENV": "production", "MYSQL_DSN": testDSN, "REDIS_URL": testRedis, "APP_ENCRYPTION_KEY": testKey},
+			check: func(t *testing.T, c Config) {
+				if c.AllowPrivateTargets || !c.RequireAllowlist || c.RunsDisabled {
+					t.Errorf("production policy = private %v allowlist %v disabled %v", c.AllowPrivateTargets, c.RequireAllowlist, c.RunsDisabled)
+				}
+				if c.WorkerLoadSlots != 2 || c.WorkerDebugSlots != 4 || c.DebugTimeout != 30*time.Second || c.K6Binary != "k6" {
+					t.Errorf("worker defaults = %+v", c)
+				}
+				if c.Limits.MaxDebugBodyBytes != 256<<10 || c.Limits.MaxRunLogLines != 2000 {
+					t.Errorf("limits = %+v", c.Limits)
+				}
+			},
+		},
+		{
+			name: "run policy overrides",
+			env: map[string]string{"MYSQL_DSN": testDSN, "REDIS_URL": testRedis, "APP_ENCRYPTION_KEY": testKey,
+				"ALLOW_PRIVATE_TARGETS": "false", "RUNS_DISABLED": "yes", "GUARD_BLOCKED_CIDRS": "10.96.0.0/12, 100.64.0.0/10", "K6_BIN": "/opt/k6"},
+			check: func(t *testing.T, c Config) {
+				if c.AllowPrivateTargets || c.RequireAllowlist || !c.RunsDisabled || len(c.GuardBlockedCIDRs) != 2 || c.K6Binary != "/opt/k6" {
+					t.Errorf("overrides = %+v", c)
+				}
+			},
+		},
+		{
+			name:    "invalid run policy values",
+			env:     map[string]string{"MYSQL_DSN": testDSN, "REDIS_URL": testRedis, "APP_ENCRYPTION_KEY": testKey, "RUNS_DISABLED": "maybe", "GUARD_BLOCKED_CIDRS": "10.0.0.0/33", "WORKER_LOAD_SLOTS": "1000"},
+			wantErr: []string{"RUNS_DISABLED", "GUARD_BLOCKED_CIDRS", "WORKER_LOAD_SLOTS"},
+		},
+		{
 			name:    "dev auth refused in production",
 			env:     map[string]string{"APP_ENV": "production", "AUTH_MODE": "dev", "MYSQL_DSN": testDSN, "REDIS_URL": testRedis, "APP_ENCRYPTION_KEY": testKey},
 			wantErr: []string{"AUTH_MODE: dev mode is not allowed"},

@@ -52,25 +52,48 @@ completed in phase 8.
 Losing every copy of a key makes the secrets sealed with it unrecoverable. Back keys up in a
 secret manager, not in git.
 
+## Implemented (phase 2)
+
+| Control | Where |
+| --- | --- |
+| **Target guard (SSRF)**, layer 1: before queueing, the target host is resolved and refused if any address is in a blocked range (loopback, link-local/metadata, RFC 1918, CGNAT, ULA, multicast, reserved, NAT64, plus `GUARD_BLOCKED_CIDRS`). Off only with `ALLOW_PRIVATE_TARGETS=true` (dev default) | `internal/guard`, `service.buildRequestSnapshot` |
+| **Target guard**, layer 2: the same CIDRs go to k6 `--blacklist-ip`, enforced at connect time for every request, redirect hop and DNS answer (defeats DNS rebinding and open redirects). Verified by an e2e test that redirects to 169.254.169.254 | `runplan`, `TestDebugSend` |
+| The target host must be static or come from non-secret environment variables, so the guard and allowlist check the real host | `domain.TargetHostFor` |
+| Allowlist enforcement (`REQUIRE_TARGET_ALLOWLIST`, on by default in production) | `service.buildRequestSnapshot` |
+| Quotas checked under a row lock (peak VUs, duration, concurrency, runs per day); rejections name the limit; `RUNS_DISABLED` kill switch | `service.checkQuota` |
+| Secrets reach k6 **only** as `AAT_SECRET_*` environment variables, never in `config.json`, argv, snapshots or the `runs` table | `runplan.Build` (tested) |
+| k6's environment is built from scratch (no `MYSQL_DSN` or `APP_ENCRYPTION_KEY` in `__ENV`) | `runner.Local` (tested) |
+| Captured output (debug request and response, logs, errors, raw summary) masked, including URL-encoded, base64 and Basic-auth forms; masked before truncation | `internal/redact`, `worker.buildDebugResult` |
+| Per-run isolated directory (0700, files 0600), removed after the run; engine copied verbatim; user input never interpolated into JS | `worker.prepareDir` |
+| Wall-clock timeout; graceful SIGINT then SIGKILL of the k6 process group; k6 REST API disabled (`--address ""`) | `runner.Local` |
+| Load profiles cannot set k6 options; security flags go on the command line, which overrides script options | `runplan` |
+| Debug body limit (`MAX_DEBUG_BODY_BYTES`), bounded run logs (`MAX_RUN_LOG_LINES`) | config, worker |
+| Audit `run.start` / `run.abort` | `service.StartRun` / `AbortRun` |
+| Live stream: membership checked before the WebSocket upgrade; cross-origin upgrades only from configured origins | `httpapi.streamRun` |
+
 ## Planned, by phase
 
 | Requirement | Phase |
 | --- | --- |
-| Audit `run.start` / `run.abort` | 2 |
-| Allowlist DNS-TXT / HTTP-file verification (the HTTP check goes through the target guard) | 2 |
-| Target guard (SSRF): private/loopback/link-local/metadata blocking, post-DNS re-check, redirect re-validation, token/login URLs | 2 |
-| Quotas + `RUNS_DISABLED` kill-switch; reject with the limit named | 2 |
-| Secrets passed to k6 only via `AAT_SECRET_*` env; masked in captured output | 2 |
-| Per-run isolated temp dir, wall-clock timeout, resource limits, cleanup | 2 |
-| Debug response body limit; shared (Redis) rate limiter for multi-instance APIs | 2–8 |
-| Production allowlist verification (DNS TXT / HTTP file / manual admin) | 2 / 8 |
+| Guard checks for token and login URLs (they run inside k6 and are already covered by `--blacklist-ip`) | 4 |
+| `k6 inspect` validation of user hooks; `script_errors` metric | 5 |
+| Allowlist DNS-TXT / HTTP-file verification (manual admin verification works now) | 8 |
+| CPU/memory limits for k6 (container runner); shared (Redis) rate limiter for multi-instance APIs | 8 |
 | Docker/K8s runner: no host mounts, CPU/memory limits, egress restricted to target | 8 |
 | OIDC (JWKS validation, `sub` → `users.external_sub`) | 8 |
 
 ## Residual risk (to be expanded)
 
-User hook scripts run inside k6's JavaScript runtime, which has no `require`, filesystem or
-`process`. But k6 can make arbitrary network requests, and a script can read the secrets of its own
-workspace (by design: `ctx.secret(name)`). With the local runner, isolation relies on the target
-guard and OS-level limits. Hard isolation (network egress control, no host mounts) needs the
-Docker/K8s runner. This section is completed in phases 2, 5 and 8.
+- **Local runner isolation.** k6 runs as a child of the worker, with the worker's OS user and no
+  CPU or memory limits. User scripts (from phase 5) can't use `require` or `process`, but k6's
+  init context can `open()` files the worker user can read. Its network access is limited only by
+  the guard CIDRs. Production deployments should use the container runner (phase 8): no host
+  mounts, resource limits, egress restricted to the target.
+- **Scripts can read their workspace's secrets** (by design: `ctx.secret(name)`). Masking covers
+  exact values and common encodings, but a script that transforms a secret (for example
+  reversing it) and logs the result defeats masking. Workspace membership is the trust boundary.
+- **Targets that depend on templates** are limited to static hosts or non-secret environment
+  variables, so the guard can check them. Requests a script sends itself (phase 5) are still
+  enforced by `--blacklist-ip`.
+- **Load generation is the product.** The allowlist (production) and quotas are what keep it from
+  being turned against third parties.

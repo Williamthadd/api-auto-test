@@ -11,17 +11,35 @@ cd testbed && go run . -addr :8090      # TESTBED_DEBUG=1 logs every request
 
 ## Endpoints
 
-| Endpoint | Status | Description |
-| --- | --- | --- |
-| `GET /healthz` | ✅ | `{"status":"ok"}` |
-| `ANY /echo`, `ANY /echo/...` | ✅ | Reflects method, path, query, headers and body (UTF-8 as `body`, otherwise `bodyBase64`). HEAD returns no body |
-| CRUD endpoints, `/slow?ms=`, `/flaky?rate=`, `/status/:code` | phase 2 | |
-| `/auth/bearer`, `/auth/basic`, `/auth/apikey-header`, `/auth/apikey-query` | phase 2 | |
-| `/auth/digest`, `/oauth/token`, `/oauth/protected`, `/login`, `/session/protected` | phase 4 | |
-| `/graphql` (+ `graphql-transport-ws` subscription) | phase 6 | |
-| `/ws/echo`, `/ws/auth`, `/ws/ticker` | phase 7 | |
+| Endpoint | Description |
+| --- | --- |
+| `GET /healthz` | `{"status":"ok"}` |
+| `ANY /echo`, `ANY /echo/...` | Reflects method, path, query, headers and body (UTF-8 as `body`, otherwise `bodyBase64`). HEAD returns no body |
+| `GET/POST /items` | List items; create an item from a JSON body (`201`) |
+| `GET/PUT/PATCH/DELETE /items/{id}` | Read, upsert (PUT and PATCH) or delete (`204`). `OPTIONS` returns `Allow` |
+| `ANY /slow?ms=N` | Responds after N ms (max 30000) |
+| `ANY /flaky?rate=R` | `500` with probability R (0..1, default 0.5), otherwise `200` |
+| `ANY /status/{code}` | Responds with that status (200–599) |
+| `GET /redirect/{n}` | A chain of n redirects ending at `/echo` |
+| `GET /redirect-to?url=U` | Redirects to any URL. Test-only: used to prove the engine blocks redirects into private ranges |
+| `ANY /auth/bearer` | `Authorization: Bearer testbed-token` |
+| `ANY /auth/basic` | Basic `testuser` / `testpass` |
+| `ANY /auth/apikey-header` | `X-API-Key: testbed-api-key` |
+| `ANY /auth/apikey-query` | `?api_key=testbed-api-key` |
+| `GET /_testbed/requests?path=` | The last 5000 requests (method, path, query, status, Authorization, body ≤ 64 KiB) |
+| `POST /_testbed/reset` | Clears the request log and the items |
+| `/auth/digest`, `/oauth/*`, `/login`, `/session/*` | phase 4 |
+| `/graphql` (+ `graphql-transport-ws` subscription) | phase 6 |
+| `/ws/echo`, `/ws/auth`, `/ws/ticker` | phase 7 |
+
+Protected endpoints answer `200 {"authenticated": true, "method": …}` for any method, or `401`.
 
 ## Test credentials
 
-Deterministic, test-only credentials for the protected endpoints will be documented here as those
-endpoints land (phase 2+). They are not secrets and must never be reused anywhere real.
+These deterministic credentials are **test-only**. They protect nothing and must never be reused:
+
+| Use | Value |
+| --- | --- |
+| Bearer token | `testbed-token` |
+| Basic auth | `testuser` / `testpass` |
+| API key | `testbed-api-key` |

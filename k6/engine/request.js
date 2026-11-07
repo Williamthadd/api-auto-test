@@ -1,0 +1,67 @@
+// Request building helpers (URL, headers, cookies, form bodies). Portable.
+
+/** Appends enabled query params (resolved) to url, before any #fragment. */
+export function buildUrl(url, params, resolve) {
+  const enabled = (params || []).filter((p) => p.enabled && p.key !== '');
+  if (enabled.length === 0) return url;
+  const hash = url.indexOf('#');
+  const base = hash >= 0 ? url.slice(0, hash) : url;
+  const frag = hash >= 0 ? url.slice(hash) : '';
+  const qs = enabled.map((p) => `${encodeURIComponent(resolve(p.key))}=${encodeURIComponent(resolve(p.value))}`).join('&');
+  const sep = base.includes('?') ? (base.endsWith('?') || base.endsWith('&') ? '' : '&') : '?';
+  return base + sep + qs + frag;
+}
+
+/** Resolves enabled headers; repeated names are joined with ", ". */
+export function buildHeaders(headers, resolve) {
+  const out = {};
+  for (const h of headers || []) {
+    if (!h.enabled || h.key === '') continue;
+    const name = resolve(h.key);
+    const value = resolve(h.value);
+    const existing = findHeader(out, name);
+    if (existing) out[existing] = `${out[existing]}, ${value}`;
+    else out[name] = value;
+  }
+  return out;
+}
+
+/** Resolves enabled cookies into { name: value }. */
+export function buildCookies(cookies, resolve) {
+  const out = {};
+  for (const c of cookies || []) {
+    if (c.enabled && c.key !== '') out[resolve(c.key)] = resolve(c.value);
+  }
+  return out;
+}
+
+/** application/x-www-form-urlencoded body from enabled text fields. */
+export function formUrlEncoded(fields, resolve) {
+  return (fields || [])
+    .filter((f) => f.enabled && f.key !== '' && (f.type || 'text') === 'text')
+    .map((f) => `${encodeURIComponent(resolve(f.key))}=${encodeURIComponent(resolve(f.value || ''))}`)
+    .join('&');
+}
+
+/** Returns the existing header name matching name case-insensitively, or undefined. */
+export function findHeader(headers, name) {
+  const lower = name.toLowerCase();
+  return Object.keys(headers).find((k) => k.toLowerCase() === lower);
+}
+
+/** Sets a header unless one with the same name (any case) exists. */
+export function setDefaultHeader(headers, name, value) {
+  if (!findHeader(headers, name)) headers[name] = value;
+}
+
+/** Sets a header, replacing any existing one with the same name (any case). */
+export function setHeader(headers, name, value) {
+  const existing = findHeader(headers, name);
+  if (existing) delete headers[existing];
+  headers[name] = value;
+}
+
+/** Appends one query parameter. */
+export function appendQuery(url, key, value) {
+  return buildUrl(url, [{ key, value, enabled: true }], (s) => s);
+}
