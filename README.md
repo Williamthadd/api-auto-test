@@ -47,6 +47,38 @@ curl -s -H "$J" -X POST $API/runs -d "{\"requestId\":$REQ,\"environmentId\":$ENV
 
 The full API is in [docs/api.md](docs/api.md).
 
+## Load tests
+
+1. Open a request and choose **Load test** (next to **Request** in the request header).
+2. Pick a preset, adjust any field, and press **Start load test**. The live dashboard opens; finished
+   runs stay under **Runs**.
+
+The presets fit the default workspace quota (100 virtual users, 10 minutes), so they start without
+changes:
+
+| Preset | Shape | Use it to |
+| --- | --- | --- |
+| **Load** | Ramp to 10 VUs over 30 s, hold for 60 s, ramp down over 15 s | Check that normal expected traffic meets your thresholds |
+| **Stress** | Step up 20 → 50 → 100 VUs, holding each step, then ramp down | Find where response times or errors start to degrade |
+| **Spike** | 2 VUs, jump to 100 for 30 s, back to 2 | See how the target copes with a sudden burst and recovers |
+| **Soak** | 10 VUs for 10 min, with 0.5–1.5 s think time between iterations | Reveal slow leaks (memory, connections, expiring tokens) that short runs miss. Raise the duration if your quota allows |
+| **Custom** | 5 VUs for 30 s | Start point for a shape of your own |
+
+Every preset can be changed:
+
+- **Executor:** *Constant VUs* (a fixed number of virtual users for a duration), *Ramping VUs
+  (stages)* (VUs move linearly to each stage's target), or *Constant arrival rate* (a fixed number of
+  iterations per time unit, adding VUs as needed).
+- **Thresholds:** a run fails when one is broken. The defaults are p95 `http_req_duration` under
+  500 ms and `http_req_failed` rate under 1%. Turn on *abort on fail* to stop a run as soon as a
+  threshold breaks.
+- **Think time:** a random pause between iterations, to imitate a user reading between requests.
+- **Graceful stop:** how long running iterations may finish after the test ends.
+
+A run over the workspace quota (VUs, duration, concurrent runs, runs per day) is rejected, and the
+error names the limit that was hit. Quotas are stored per workspace (`workspace_quotas`). Runs can also be started
+through the API (see the example above and [docs/api.md](docs/api.md)).
+
 ## Architecture
 
 ```
