@@ -60,8 +60,10 @@ type Inputs struct {
 	EnvSecrets     map[string]string // environment secret variables by key
 	Auth           map[string]string // auth profile secrets by key
 	// BlockedCIDRs come from the target guard; empty when private targets are allowed.
-	BlockedCIDRs   []string
-	MaxDebugBody   int
+	BlockedCIDRs []string
+	MaxDebugBody int
+	// MaxDebugBinary is the raw size up to which a binary debug response is returned whole.
+	MaxDebugBinary int
 	DebugTimeout   time.Duration
 	MaxRunDuration time.Duration
 	UserAgent      string
@@ -113,6 +115,8 @@ type EngineDataset struct {
 // EngineDebug configures debug-mode capture.
 type EngineDebug struct {
 	MaxBodyBytes int `json:"maxBodyBytes"`
+	// MaxBinaryBytes is the raw size up to which a binary response body is returned.
+	MaxBinaryBytes int `json:"maxBinaryBytes"`
 	// Send is false for a dry run: the request is resolved and shown, not sent.
 	Send bool `json:"send"`
 }
@@ -150,13 +154,17 @@ func Build(in Inputs) (Plan, error) {
 	env := []string{"K6_NO_USAGE_REPORT=true"}
 	var secretValues []string
 	var basics []redact.Basic
+	maxBinary := in.MaxDebugBinary
+	if maxBinary <= 0 {
+		maxBinary = domain.DefaultMaxDebugBinaryBytes
+	}
 
 	// The hooks script is written to hooks.js verbatim (so line numbers match the
 	// editor); it does not belong in config.json as well.
 	req.HooksScript = nil
 	cfg := EngineConfig{
 		Version: 1, Mode: in.Mode, AuthTest: in.AuthTest && in.Mode == domain.RunKindDebug, Request: req, Vars: map[string]string{}, SecretVars: map[string]string{},
-		Debug: EngineDebug{MaxBodyBytes: in.MaxDebugBody, Send: !in.DryRun}, AllowedHosts: in.AllowedHosts,
+		Debug: EngineDebug{MaxBodyBytes: in.MaxDebugBody, MaxBinaryBytes: maxBinary, Send: !in.DryRun}, AllowedHosts: in.AllowedHosts,
 	}
 	if ds := in.Request.Dataset; ds != nil {
 		cfg.Dataset = &EngineDataset{Strategy: ds.Strategy, OnExhausted: ds.OnExhausted, Columns: ds.Columns, Rows: ds.Rows}

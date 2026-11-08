@@ -67,7 +67,7 @@ secret manager, not in git.
 | Per-run isolated directory (0700, files 0600), removed after the run; engine copied verbatim; user input never interpolated into JS | `worker.prepareDir` |
 | Wall-clock timeout; graceful SIGINT then SIGKILL of the k6 process group; k6 REST API disabled (`--address ""`) | `runner.Local` |
 | Load profiles cannot set k6 options; security flags go on the command line, which overrides script options | `runplan` |
-| Debug body limit (`MAX_DEBUG_BODY_BYTES`), bounded run logs (`MAX_RUN_LOG_LINES`) | config, worker |
+| Debug body limits (`MAX_DEBUG_BODY_BYTES` for text, `MAX_DEBUG_BINARY_BYTES` for binary), bounded run logs (`MAX_RUN_LOG_LINES`) | config, worker |
 | Audit `run.start` / `run.abort` | `service.StartRun` / `AbortRun` |
 | Live stream: membership checked before the WebSocket upgrade; cross-origin upgrades only from configured origins | `httpapi.streamRun` |
 

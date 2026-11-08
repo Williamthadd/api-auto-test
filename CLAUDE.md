@@ -1,4 +1,4 @@
-# CLAUDE.md — API Auto Test
+# CLAUDE.md — Bichon Test
 
 Self-hostable web app to design API requests (REST, GraphQL, WebSocket) Postman-style and run
 load / stress / spike / soak tests against them with **k6**. Full spec: [docs/PROMPT.md](docs/PROMPT.md).

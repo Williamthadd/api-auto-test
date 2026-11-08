@@ -122,7 +122,7 @@ func TestBuildDebugResultGroupsEventsByIteration(t *testing.T) {
 		ev("auth", 1, map[string]any{"step": "login", "ok": true, "url": "http://h/login?p=s3cr3t-value"}),
 		ev("error", 2, "beforeRequest: boom (hooks.js:3:5)"),
 	}
-	res := buildDebugResult(events, []k6out.ConsoleLine{{Message: "log with s3cr3t-value"}}, red, 1000)
+	res := buildDebugResult(events, []k6out.ConsoleLine{{Message: "log with s3cr3t-value"}}, red, 1000, 1000)
 
 	if len(res.Iterations) != 3 {
 		t.Fatalf("iterations = %d", len(res.Iterations))
@@ -154,7 +154,7 @@ func TestBuildDebugResultGroupsEventsByIteration(t *testing.T) {
 }
 
 func TestBuildDebugResultWithoutEvents(t *testing.T) {
-	res := buildDebugResult(nil, nil, redact.New(nil), 100)
+	res := buildDebugResult(nil, nil, redact.New(nil), 100, 100)
 	if res.Iterations == nil || res.Auth == nil || res.Checks == nil || len(res.Iterations) != 0 {
 		t.Errorf("empty result must still have empty lists, not null: %+v", res)
 	}
@@ -162,6 +162,39 @@ func TestBuildDebugResultWithoutEvents(t *testing.T) {
 	for _, field := range []string{`"iterations":[]`, `"auth":[]`, `"checks":[]`, `"logs":[]`, `"warnings":[]`} {
 		if !strings.Contains(string(b), field) {
 			t.Errorf("%s missing from %s", field, b)
+		}
+	}
+}
+
+func TestBuildDebugResultKeepsBinaryBodiesWhole(t *testing.T) {
+	const raw = 3000 // bytes of a document; its base64 is 4000 characters
+	encoded := strings.Repeat("QUFB", raw/3)
+	response := func(encoding string, body string) domain.DebugResponse {
+		events := []k6out.DebugEvent{ev("response", 0, map[string]any{
+			"status": 200, "headers": map[string][]string{}, "body": body, "bodyBytes": raw,
+			"bodyEncoding": encoding, "bodyMime": "application/pdf",
+		})}
+		res := buildDebugResult(events, nil, redact.New(nil), 256, raw) // raw bytes; base64 is 4000 chars
+		return *res.Iterations[0].Response
+	}
+
+	// A text body keeps the text limit; a binary one the binary limit (base64 of maxBinary).
+	if text := response("text", encoded); len(text.Body) != 256 || !text.BodyTruncated {
+		t.Errorf("text body = %d bytes truncated %v, want cut at 256", len(text.Body), text.BodyTruncated)
+	}
+	bin := response("base64", encoded)
+	if len(bin.Body) != len(encoded) || bin.BodyTruncated || bin.BodyMime != "application/pdf" || bin.BodyEncoding != "base64" {
+		t.Errorf("binary body = %d bytes truncated %v mime %q", len(bin.Body), bin.BodyTruncated, bin.BodyMime)
+	}
+	if over := response("base64", encoded+"QUFB"); len(over.Body) != 4000 || !over.BodyTruncated {
+		t.Errorf("binary body over the limit = %d bytes truncated %v", len(over.Body), over.BodyTruncated)
+	}
+}
+
+func TestBase64Len(t *testing.T) {
+	for n, want := range map[int]int{0: 0, 1: 4, 2: 4, 3: 4, 4: 8, 3000: 4000} {
+		if got := base64Len(n); got != want {
+			t.Errorf("base64Len(%d) = %d, want %d", n, got, want)
 		}
 	}
 }

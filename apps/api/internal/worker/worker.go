@@ -279,7 +279,8 @@ func (w *Worker) execute(ctx context.Context, job *service.RunJob) (service.RunO
 		Mode: job.Kind, Request: job.Request, Load: job.Load, EnvSecrets: job.EnvSecrets, Auth: job.AuthSecrets,
 		AuthTest: job.Request.AuthTest, AllowedHosts: job.Request.AllowedHosts, DatasetSecrets: job.DatasetSecrets,
 		BlockedCIDRs: w.cfg.BlockedCIDRs, MaxDebugBody: w.cfg.Limits.MaxDebugBodyBytes + 4096, // masked, then cut
-		DebugTimeout: w.cfg.DebugTimeout, MaxRunDuration: w.cfg.MaxRunDuration, UserAgent: w.cfg.UserAgent,
+		MaxDebugBinary: w.cfg.Limits.MaxDebugBinaryBytes,
+		DebugTimeout:   w.cfg.DebugTimeout, MaxRunDuration: w.cfg.MaxRunDuration, UserAgent: w.cfg.UserAgent,
 	}
 	if d := job.Request.Debug; d != nil {
 		in.DryRun, in.Iterations = d.DryRun, d.Iterations
@@ -420,7 +421,7 @@ func (w *Worker) execute(ctx context.Context, job *service.RunJob) (service.RunO
 	if job.Kind != domain.RunKindDebug {
 		return out, nil
 	}
-	dbg := buildDebugResult(debugEvents, logs, red, w.cfg.Limits.MaxDebugBodyBytes)
+	dbg := buildDebugResult(debugEvents, logs, red, w.cfg.Limits.MaxDebugBodyBytes, w.cfg.Limits.MaxDebugBinaryBytes)
 	dbg.DurationMs = res.Duration.Milliseconds()
 	if out.Status == domain.RunPassed {
 		for _, c := range dbg.Checks {
@@ -468,7 +469,8 @@ func (w *Worker) storeLogs(ctx context.Context, job *service.RunJob, lines []k6o
 
 // buildDebugResult assembles the engine's debug events, masking every
 // string before it leaves the worker and truncating bodies after masking.
-func buildDebugResult(events []k6out.DebugEvent, logs []k6out.ConsoleLine, red *redact.Redactor, maxBody int) *domain.DebugResult {
+// Text bodies are cut at maxBody bytes; base64 (binary) bodies at maxBinary raw bytes.
+func buildDebugResult(events []k6out.DebugEvent, logs []k6out.ConsoleLine, red *redact.Redactor, maxBody, maxBinary int) *domain.DebugResult {
 	res := &domain.DebugResult{
 		Checks: []domain.DebugCheck{}, Auth: []domain.DebugAuthStep{}, Iterations: []domain.DebugIteration{},
 		Logs: []string{}, Warnings: []string{},
@@ -488,6 +490,14 @@ func buildDebugResult(events []k6out.DebugEvent, logs []k6out.ConsoleLine, red *
 		body = red.String(body)
 		if len(body) > maxBody {
 			return body[:maxBody], true
+		}
+		return body, truncated
+	}
+	// A binary body is base64: it is cut at the encoded length of maxBinary raw bytes.
+	cutBinary := func(body string, truncated bool) (string, bool) {
+		body = red.String(body)
+		if limit := base64Len(maxBinary); len(body) > limit {
+			return body[:limit], true
 		}
 		return body, truncated
 	}
@@ -516,7 +526,11 @@ func buildDebugResult(events []k6out.DebugEvent, logs []k6out.ConsoleLine, red *
 			var r domain.DebugResponse
 			if json.Unmarshal(ev.Data, &r) == nil {
 				r.Headers = maskHeaders(r.Headers)
-				r.Body, r.BodyTruncated = cut(r.Body, r.BodyTruncated)
+				if r.BodyEncoding == "base64" {
+					r.Body, r.BodyTruncated = cutBinary(r.Body, r.BodyTruncated)
+				} else {
+					r.Body, r.BodyTruncated = cut(r.Body, r.BodyTruncated)
+				}
 				r.Error = red.String(r.Error)
 				it.Response = &r
 			}
@@ -560,3 +574,6 @@ func buildDebugResult(events []k6out.DebugEvent, logs []k6out.ConsoleLine, red *
 	}
 	return res
 }
+
+// base64Len is the length of the standard base64 encoding of n bytes.
+func base64Len(n int) int { return 4 * ((n + 2) / 3) }

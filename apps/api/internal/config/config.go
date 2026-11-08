@@ -218,6 +218,7 @@ func FromLookup(lookup LookupFunc) (Config, error) {
 		{"MAX_STORED_BODY_BYTES", &cfg.Limits.MaxStoredBodyBytes, 8 << 20},
 		{"MAX_WS_PAYLOAD_BYTES", &cfg.Limits.MaxWSPayloadBytes, 4 << 20},
 		{"MAX_DEBUG_BODY_BYTES", &cfg.Limits.MaxDebugBodyBytes, 4 << 20},
+		{"MAX_DEBUG_BINARY_BYTES", &cfg.Limits.MaxDebugBinaryBytes, 8 << 20}, // its base64 fits one console line
 		{"MAX_RUN_LOG_LINES", &cfg.Limits.MaxRunLogLines, 100_000},
 	} {
 		n, err := parsePositiveInt(get(l.name), l.name, int64(*l.dst))

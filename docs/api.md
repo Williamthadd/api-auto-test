@@ -195,7 +195,11 @@ be known before the run starts.
 ```
 
 Secret values are masked as `***` in every field, including the URL-encoded, base64 and Basic-auth
-forms. Bodies are cut at `MAX_DEBUG_BODY_BYTES` (256 KiB).
+forms. Text bodies are cut at `MAX_DEBUG_BODY_BYTES` (256 KiB). A binary body (an image, a PDF, a Word
+file, ...) is returned whole up to `MAX_DEBUG_BINARY_BYTES` (4 MiB) as base64, with
+`bodyEncoding: "base64"` and `bodyMime`: the type the bytes announce. The declared `Content-Type` is
+used when it is specific; when it is missing or `application/octet-stream`, the type is sniffed from
+the first bytes (PDF, PNG, JPEG, GIF, WebP, gzip, and the Office formats).
 
 **Stream messages** (`RunEvent`):
 

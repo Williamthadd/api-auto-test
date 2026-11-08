@@ -227,6 +227,11 @@ type DebugRequest struct {
 
 // DebugResponse is the received response (body truncated, secrets masked).
 type DebugResponse struct {
+	// BodyEncoding is "text", or "base64" for binary bodies such as images and documents.
+	BodyEncoding string `json:"bodyEncoding,omitempty"`
+	// BodyMime is the type the body's bytes announce (its declared Content-Type, or
+	// sniffed when that is missing or generic), for binary bodies.
+	BodyMime      string              `json:"bodyMime,omitempty"`
 	Status        int                 `json:"status"`
 	Proto         string              `json:"proto"`
 	Headers       map[string][]string `json:"headers"`

@@ -384,6 +384,10 @@ export interface DebugRequest {
 }
 
 export interface DebugResponse {
+  /** "base64" for binary bodies such as images and documents; absent or "text" otherwise. */
+  bodyEncoding?: 'text' | 'base64';
+  /** For binary bodies: the type the bytes announce (declared, or sniffed when missing). */
+  bodyMime?: string;
   status: number;
   proto: string;
   headers: Record<string, string[]>;

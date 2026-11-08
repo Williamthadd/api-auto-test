@@ -37,6 +37,11 @@ cd testbed && go run . -addr :8090      # TESTBED_DEBUG=1 logs every request
 | `GET /_testbed/auth-stats` | Counters for tests: token requests per grant, tokens issued, protected OK/401, distinct tokens and sessions seen, logins, digest challenges. Unlike the request log it is not bounded, so it survives heavy load runs |
 | `GET/POST /graphql` | Fixed fields: `hello`, `items`, `createItem(name)` (mutation), `secret` (bearer protected), `boom` (error in body), unknown fields → 400. Not a GraphQL server; see `graphql.go` |
 | `ANY /ws/echo` | Echoes every message |
+| `GET /image` | A 64×64 PNG (`image/png`), for image responses |
+| `GET /documents/pdf` | A one-page PDF (`application/pdf`) |
+| `GET /documents/pdf-unlabeled` | The same PDF with no `Content-Type` header at all |
+| `GET /documents/pdf-large` | A PDF over 256 KiB, labeled `application/octet-stream` |
+| `GET /documents/docx` | A Word document, sent as an attachment (`report.docx`) |
 | `ANY /ws/auth` | Needs the bearer token in `Authorization` or `?token=`; first message `{"authenticated":true,"via":...}` |
 | `ANY /ws/ticker?everyMs=&count=` | Pushes `{"seq":n}` every `everyMs`, `count` messages, then closes |
 

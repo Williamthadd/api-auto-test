@@ -547,3 +547,17 @@ local runner still has no CPU or memory limits), OIDC (the config refuses `AUTH_
 retention job for `run_metrics` and `audit_logs`, Postman v2.1 and cURL import, collection
 export, HTML report export, comparing two runs, DNS and HTTP-file allowlist verification (manual
 admin verification works), and screenshots.
+
+## Documents and binary responses (follow-up)
+
+**D92. Binary responses are sniffed, returned whole, and shown or saved.** A response with no
+`Content-Type` (or `application/octet-stream`) was decoded as UTF-8 text, which destroyed PDFs, so
+the engine now sniffs the type from the first bytes (PDF, PNG, JPEG, GIF, WebP, gzip, zip-based
+Office files by their part names, legacy OLE) and reports it as `bodyMime`. A declared specific type
+still wins. Binary bodies have their own limit, `MAX_DEBUG_BINARY_BYTES` (4 MiB by default, 8 MiB at
+most): its base64 must fit one console line of the worker, so that line cap is 16 MiB. The text
+limit (256 KiB) is unchanged, and a binary body cut at its limit is reported as cut, never shown
+partly. The UI shows a PDF in an inline frame from a `data:` URL, which keeps the preview a plain
+function of the response; any other binary gets a download button that creates its object URL only
+on click, under the name the server sent in `Content-Disposition`. Not done: Office files preview
+(download only), and documents above 8 MiB.

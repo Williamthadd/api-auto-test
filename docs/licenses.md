@@ -3,7 +3,7 @@
 ## k6 (AGPL-3.0)
 
 [k6](https://github.com/grafana/k6) is licensed under the GNU Affero General Public License v3.0.
-API Auto Test uses k6 only as an **unmodified, separately installed binary** that the worker runs as
+Bichon Test uses k6 only as an **unmodified, separately installed binary** that the worker runs as
 a child process. k6 source is not linked, vendored, patched or bundled. The fixed engine scripts in
 `k6/engine/` are this project's own JavaScript, executed by k6 as input.
 

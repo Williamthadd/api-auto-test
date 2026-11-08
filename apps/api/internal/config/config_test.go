@@ -131,7 +131,7 @@ func TestFromLookup(t *testing.T) {
 				if c.WorkerLoadSlots != 2 || c.WorkerDebugSlots != 4 || c.DebugTimeout != 30*time.Second || c.K6Binary != "k6" {
 					t.Errorf("worker defaults = %+v", c)
 				}
-				if c.Limits.MaxDebugBodyBytes != 256<<10 || c.Limits.MaxRunLogLines != 2000 {
+				if c.Limits.MaxDebugBodyBytes != 256<<10 || c.Limits.MaxDebugBinaryBytes != 4<<20 || c.Limits.MaxRunLogLines != 2000 {
 					t.Errorf("limits = %+v", c.Limits)
 				}
 			},

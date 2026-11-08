@@ -105,7 +105,8 @@ export function prepareRest(config, resolver, auth, opts = {}) {
     timeout: `${settings.timeoutMs || 30000}ms`,
     redirects: settings.followRedirects === false ? 0 : (settings.maxRedirects ?? 10),
     tags: { name: r.name },
-    responseType: config.needsBody || opts.needBody ? 'text' : 'none',
+    // Debug sends read bytes, so images and other binary responses survive (see body.js).
+    responseType: config.mode === 'debug' ? 'binary' : config.needsBody || opts.needBody ? 'text' : 'none',
   };
   if (opts.tolerate401) {
     params.responseCallback = http.expectedStatuses({ min: 200, max: 399 }, 401);

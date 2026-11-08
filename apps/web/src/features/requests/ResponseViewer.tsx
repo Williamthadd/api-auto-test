@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import type { DebugAuthStep, DebugResult } from '../../api/types';
 import { Alert, Badge, EmptyState, ErrorAlert, Spinner, TabList } from '../../components/ui';
+import { base64ToBytes, downloadName, mediaTypeOf } from '../../lib/binary';
 import { formatBytes, formatMs, prettyBody } from '../../lib/format';
 import { statusTone } from './methods';
 
@@ -38,17 +39,109 @@ function HeadersTable({ headers, label }: { headers: Record<string, string[]>; l
   );
 }
 
+/**
+ * Saves decoded binary data as a file. The object URL exists only for the click, and is
+ * released afterwards.
+ */
+function saveBinary(base64: string, mime: string, name: string) {
+  const url = URL.createObjectURL(
+    new Blob([base64ToBytes(base64)], { type: mime || 'application/octet-stream' }),
+  );
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = name;
+  link.click();
+  window.setTimeout(() => {
+    URL.revokeObjectURL(url);
+  }, 60_000);
+}
+
+/** A binary response: a PDF is shown inline, and any file can be downloaded under its name. */
+function BinaryFile({
+  base64,
+  mime,
+  name,
+  total,
+}: {
+  base64: string;
+  mime: string;
+  name: string;
+  total: number;
+}) {
+  return (
+    <figure className="flex flex-col items-start gap-3">
+      {mime === 'application/pdf' ? (
+        <iframe
+          src={`data:application/pdf;base64,${base64}`}
+          title="PDF response"
+          className="h-[60vh] w-full rounded-md border border-zinc-200 bg-white dark:border-zinc-800"
+        />
+      ) : (
+        <Alert tone="warn">
+          Binary response ({mime || 'unknown type'}, {formatBytes(total)}) is not shown as text.
+        </Alert>
+      )}
+      <figcaption className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
+        <span className="text-zinc-600 dark:text-zinc-400">
+          {mime || 'unknown type'} · {formatBytes(total)}
+        </span>
+        <button
+          type="button"
+          onClick={() => {
+            saveBinary(base64, mime, name);
+          }}
+          className="font-medium underline underline-offset-2"
+        >
+          Download {name}
+        </button>
+      </figcaption>
+    </figure>
+  );
+}
+
 function Body({
   text,
   contentType,
+  disposition,
   truncated,
   total,
+  encoding,
 }: {
   text: string;
   contentType: string;
+  disposition: string;
   truncated: boolean;
   total: number;
+  encoding?: string;
 }) {
+  if (encoding === 'base64') {
+    const mime = mediaTypeOf(contentType);
+    if (truncated) {
+      return (
+        <Alert tone="warn">
+          Binary response ({mime || 'unknown type'}, {formatBytes(total)}) was cut at the display
+          limit, so it cannot be shown or downloaded.
+        </Alert>
+      );
+    }
+    if (mime.startsWith('image/')) {
+      return (
+        <figure className="flex flex-col items-start gap-2">
+          <img
+            src={`data:${mime};base64,${text}`}
+            alt="Response image"
+            className="max-h-[50vh] max-w-full rounded-md border border-zinc-200 bg-white object-contain dark:border-zinc-800"
+          />
+          <figcaption className="text-xs text-zinc-500">
+            {mime} · {formatBytes(total)}
+          </figcaption>
+        </figure>
+      );
+    }
+    return (
+      <BinaryFile base64={text} mime={mime} name={downloadName(disposition, mime)} total={total} />
+    );
+  }
   const json = contentType.includes('json') || /^\s*[[{]/.test(text);
   const shown = json && !truncated ? prettyBody(text) : text;
   return (
@@ -189,9 +282,11 @@ export function ResponseViewer({
           (res ? (
             <Body
               text={res.body}
-              contentType={headerValue(res.headers, 'content-type')}
+              contentType={res.bodyMime ?? headerValue(res.headers, 'content-type')}
+              disposition={headerValue(res.headers, 'content-disposition')}
               truncated={res.bodyTruncated}
               total={res.bodyBytes}
+              encoding={res.bodyEncoding}
             />
           ) : (
             <p className="text-sm text-zinc-500">No response was received.</p>
@@ -223,6 +318,7 @@ export function ResponseViewer({
                 <Body
                   text={result.request.body}
                   contentType={headerValue(result.request.headers, 'content-type')}
+                  disposition=""
                   truncated={result.request.bodyTruncated}
                   total={result.request.body.length}
                 />

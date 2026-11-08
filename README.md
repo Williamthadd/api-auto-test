@@ -1,4 +1,4 @@
-# API Auto Test
+# Bichon Test
 
 Design API requests Postman-style (REST, GraphQL, WebSocket) and run **load, stress, spike and soak
 tests** against them with [k6](https://k6.io). Self-hostable: a Go API and worker, a React UI,

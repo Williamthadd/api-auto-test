@@ -27,19 +27,26 @@ type Limits struct {
 	MaxStoredBodyBytes int // request body / GraphQL query / variables
 	MaxDatasetBytes    int
 	MaxWSPayloadBytes  int
-	MaxDebugBodyBytes  int // response body returned by a debug send
-	MaxRunLogLines     int // captured script/engine log lines per run
+	MaxDebugBodyBytes  int // text response body returned by a debug send
+	// MaxDebugBinaryBytes is the raw size up to which a binary response (a PDF, an image,
+	// a Word file) is returned whole by a debug send. Its base64 form is larger by a third.
+	MaxDebugBinaryBytes int
+	MaxRunLogLines      int // captured script/engine log lines per run
 }
+
+// DefaultMaxDebugBinaryBytes is the default for Limits.MaxDebugBinaryBytes.
+const DefaultMaxDebugBinaryBytes = 4 << 20
 
 // DefaultLimits returns the limits used when configuration does not override them.
 func DefaultLimits() Limits {
 	return Limits{
-		MaxScriptBytes:     256 << 10,
-		MaxStoredBodyBytes: 1 << 20,
-		MaxDatasetBytes:    5 << 20,
-		MaxWSPayloadBytes:  64 << 10,
-		MaxDebugBodyBytes:  256 << 10,
-		MaxRunLogLines:     2000,
+		MaxScriptBytes:      256 << 10,
+		MaxStoredBodyBytes:  1 << 20,
+		MaxDatasetBytes:     5 << 20,
+		MaxWSPayloadBytes:   64 << 10,
+		MaxDebugBodyBytes:   256 << 10,
+		MaxDebugBinaryBytes: DefaultMaxDebugBinaryBytes,
+		MaxRunLogLines:      2000,
 	}
 }
 

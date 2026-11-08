@@ -35,7 +35,7 @@ export function Button({
     <button
       type="button"
       {...props}
-      className={`inline-flex items-center justify-center gap-1.5 rounded-md font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-60 ${sizeClass} ${buttonVariant[variant]} ${focusRing} ${className}`}
+      className={`inline-flex items-center justify-center gap-1.5 rounded-md font-medium whitespace-nowrap transition-colors disabled:cursor-not-allowed disabled:opacity-60 ${sizeClass} ${buttonVariant[variant]} ${focusRing} ${className}`}
     />
   );
 }

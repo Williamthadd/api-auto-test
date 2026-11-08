@@ -1,6 +1,6 @@
-# API Auto Test — Build Instructions for Claude Code
+# Bichon Test — Build Instructions for Claude Code
 
-You are building **API Auto Test**: a self-hostable web application that lets users design API requests
+You are building **Bichon Test**: a self-hostable web application that lets users design API requests
 (Postman/Hoppscotch-style UI) and run **load / stress / spike / soak tests** against them using **k6** as the engine.
 It supports **REST, GraphQL and WebSocket**, **protected APIs (many auth types)**, all HTTP methods, and
 **custom user scripts** to generate dynamic request data.

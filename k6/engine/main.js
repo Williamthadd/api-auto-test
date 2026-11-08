@@ -1,4 +1,4 @@
-// API Auto Test k6 engine — fixed entry point.
+// Bichon Test k6 engine — fixed entry point.
 //
 // This file is copied verbatim into every run directory; it is never
 // generated or string-interpolated with user input. All run data comes from
@@ -16,6 +16,7 @@ import { check, sleep } from 'k6';
 import { Counter } from 'k6/metrics';
 import * as hooks from './hooks.js';
 import { createAuth } from './auth.js';
+import { textOf, textResponse } from './body.js';
 import { evaluateChecks } from './checks.js';
 import { pickIndex, secretColumns } from './dataset.js';
 import { emit, emitExchange, emitPrepared, setIteration, setMasker } from './debug.js';
@@ -190,7 +191,7 @@ export default function (data) {
     if (config.authTest) {
       rt.begin(undefined);
       const ex = rt.lastExchange();
-      if (ex) emitExchange(ex, [], config.debug.maxBodyBytes, { scrub: true });
+      if (ex) emitExchange(ex, [], config.debug.maxBodyBytes, { scrub: true, maxBinary: config.debug.maxBinaryBytes });
       else emit('warning', 'this auth type has nothing to acquire: its credentials are static');
       return;
     }
@@ -222,7 +223,7 @@ export default function (data) {
       if (debug) emit('auth', { step: 'retry after 401', ok: true });
       res = executeRest(prepareRest(config, resolver, rt, { overrides, needBody }));
     }
-    hookChecks = hookChecks.concat(scripting.afterResponse(base, overrides.vars, res));
+    hookChecks = hookChecks.concat(scripting.afterResponse(base, overrides.vars, textResponse(res)));
   } catch (e) {
     if (e instanceof ScriptError) {
       // Already counted and logged by the scripting runtime: this iteration ends here.
@@ -238,13 +239,13 @@ export default function (data) {
 
   const results = evaluateChecks(config.request.checks, {
     status: res.status,
-    body: res.body,
+    body: textOf(res),
     durationMs: res.timings ? res.timings.duration : 0,
   }).concat(hookChecks);
   check(res, checkSet(results));
 
   if (debug) {
-    emitExchange(res, results, config.debug.maxBodyBytes);
+    emitExchange(res, results, config.debug.maxBodyBytes, { maxBinary: config.debug.maxBinaryBytes });
     for (const name of resolver.unresolved()) emit('warning', `unresolved variable {{${name}}}`);
     return;
   }

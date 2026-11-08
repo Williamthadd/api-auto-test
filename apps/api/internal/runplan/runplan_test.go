@@ -121,7 +121,7 @@ func TestBuildDebugMode(t *testing.T) {
 	if sc["executor"] != "per-vu-iterations" || sc["iterations"] != float64(1) || sc["vus"] != float64(1) {
 		t.Errorf("debug scenario = %v", sc)
 	}
-	if _, ok := cfg.Options["thresholds"]; ok || !cfg.NeedsBody || cfg.Debug.MaxBodyBytes != 1024 {
+	if _, ok := cfg.Options["thresholds"]; ok || !cfg.NeedsBody || cfg.Debug.MaxBodyBytes != 1024 || cfg.Debug.MaxBinaryBytes != domain.DefaultMaxDebugBinaryBytes {
 		t.Errorf("debug options = %+v", cfg)
 	}
 	if slices.Contains(p.Args, "--out") || p.Timeout != 40*time.Second {

@@ -1,6 +1,6 @@
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { DebugResult } from '../../api/types';
 import { ApiError } from '../../api/client';
 import { ResponseViewer } from './ResponseViewer';
@@ -167,5 +167,144 @@ describe('ResponseViewer authentication steps', () => {
   it('shows no authentication section for static credentials', () => {
     render(<ResponseViewer result={result()} pending={false} error={null} />);
     expect(screen.queryByRole('region', { name: 'Authentication' })).not.toBeInTheDocument();
+  });
+});
+
+describe('ResponseViewer binary responses', () => {
+  it('shows an image response as an image', () => {
+    const base = result();
+    render(
+      <ResponseViewer
+        result={result({
+          response: {
+            ...must(base.response),
+            headers: { 'Content-Type': ['image/png'] },
+            body: 'iVBORw0KGgo=',
+            bodyEncoding: 'base64',
+          },
+        })}
+        pending={false}
+        error={null}
+      />,
+    );
+    expect(screen.getByRole('img', { name: 'Response image' })).toHaveAttribute(
+      'src',
+      'data:image/png;base64,iVBORw0KGgo=',
+    );
+  });
+
+  it('says so when a binary response cannot be shown', () => {
+    const base = result();
+    render(
+      <ResponseViewer
+        result={result({
+          response: {
+            ...must(base.response),
+            headers: { 'Content-Type': ['application/zip'] },
+            body: 'UEsDBA==',
+            bodyEncoding: 'base64',
+          },
+        })}
+        pending={false}
+        error={null}
+      />,
+    );
+    expect(screen.getByText(/is not shown as text/)).toBeInTheDocument();
+  });
+});
+
+describe('ResponseViewer documents', () => {
+  // jsdom has no object URLs: stub them the way a browser provides them.
+  const createObjectURL = vi.fn(() => 'blob:test/document');
+  beforeEach(() => {
+    createObjectURL.mockClear();
+    Object.assign(URL, { createObjectURL, revokeObjectURL: vi.fn() });
+  });
+  afterEach(() => {
+    Reflect.deleteProperty(URL, 'createObjectURL');
+    Reflect.deleteProperty(URL, 'revokeObjectURL');
+  });
+
+  function document(over: Record<string, unknown>) {
+    const base = result();
+    return result({
+      response: { ...must(base.response), bodyEncoding: 'base64', ...over },
+    });
+  }
+
+  it('shows a PDF inline and offers it for download, even without a Content-Type', () => {
+    render(
+      <ResponseViewer
+        result={document({ headers: {}, body: 'JVBERi0xLjQ=', bodyMime: 'application/pdf' })}
+        pending={false}
+        error={null}
+      />,
+    );
+    expect(screen.getByTitle('PDF response')).toHaveAttribute(
+      'src',
+      'data:application/pdf;base64,JVBERi0xLjQ=',
+    );
+    expect(screen.getByRole('button', { name: 'Download response.pdf' })).toBeInTheDocument();
+  });
+
+  it('offers a Word file for download under the name the server sent', () => {
+    render(
+      <ResponseViewer
+        result={document({
+          headers: {
+            'Content-Type': [
+              'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+            ],
+            'Content-Disposition': ['attachment; filename="report.docx"'],
+          },
+          body: 'UEsDBA==',
+          bodyMime: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+        })}
+        pending={false}
+        error={null}
+      />,
+    );
+    expect(screen.queryByTitle('PDF response')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Download report.docx' })).toBeInTheDocument();
+    expect(screen.getByText(/is not shown as text/)).toBeInTheDocument();
+  });
+
+  it('says a truncated document cannot be shown or downloaded', () => {
+    render(
+      <ResponseViewer
+        result={document({
+          headers: {},
+          body: 'JVBERi0xLjQ=',
+          bodyMime: 'application/pdf',
+          bodyTruncated: true,
+        })}
+        pending={false}
+        error={null}
+      />,
+    );
+    expect(screen.getByText(/cut at the display limit/)).toBeInTheDocument();
+    expect(screen.queryByRole('button')).not.toBeInTheDocument();
+  });
+
+  it('saves the file under its server name when the download button is used', async () => {
+    const click = vi
+      .spyOn(HTMLAnchorElement.prototype, 'click')
+      .mockImplementation(() => undefined);
+    const user = userEvent.setup();
+    render(
+      <ResponseViewer
+        result={document({
+          headers: { 'Content-Disposition': ['attachment; filename="report.docx"'] },
+          body: 'UEsDBA==',
+          bodyMime: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+        })}
+        pending={false}
+        error={null}
+      />,
+    );
+    await user.click(screen.getByRole('button', { name: 'Download report.docx' }));
+    expect(createObjectURL).toHaveBeenCalledTimes(1);
+    expect(click).toHaveBeenCalledTimes(1);
+    click.mockRestore();
   });
 });

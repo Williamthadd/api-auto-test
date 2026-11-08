@@ -332,10 +332,10 @@ export function CollectionsTree({ workspaceId }: { workspaceId: number }) {
 
   return (
     <div className="flex min-h-0 flex-col">
-      <div className="flex items-center justify-between gap-2 px-3 py-2">
+      <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5 px-3 py-2">
         <h2 className="text-xs font-semibold tracking-wide text-zinc-500 uppercase">Collections</h2>
         {canEdit && (
-          <div className="flex gap-1">
+          <div className="flex min-w-0 flex-wrap justify-end gap-1">
             <Button
               size="sm"
               variant="ghost"

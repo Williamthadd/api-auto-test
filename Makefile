@@ -1,4 +1,4 @@
-# API Auto Test — developer entry points. Run `make help` for the list.
+# Bichon Test — developer entry points. Run `make help` for the list.
 # GNU make 3.81 (macOS default) ignores .SHELLFLAGS, so recipes guard loops with `|| exit 1`.
 SHELL := /bin/bash
 .SHELLFLAGS := -eu -o pipefail -c

@@ -78,8 +78,12 @@ export function AppShell() {
           ☰
         </Button>
         <Link to={`/w/${String(ws)}`} className="flex items-center gap-2">
-          <img src="/favicon.svg" alt="" className="size-6" />
-          <span className="hidden font-semibold tracking-tight sm:inline">API Auto Test</span>
+          <img
+            src="/aat-logo.jpeg"
+            alt="Bichon Test logo"
+            className="size-14 rounded object-cover"
+          />
+          <span className="hidden font-semibold tracking-tight sm:inline">Bichon Test</span>
         </Link>
         <WorkspaceSwitcher current={ws} />
         <EnvironmentSelect

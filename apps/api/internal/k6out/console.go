@@ -25,9 +25,10 @@ type DebugEvent struct {
 	Data      json.RawMessage `json:"data"`
 }
 
-// maxLineBytes bounds a single console line (longer lines are truncated by
-// the scanner and reported as such).
-const maxLineBytes = 1 << 20
+// maxLineBytes bounds a single console line. A debug event carries a binary
+// response as base64 on one line: up to 8 MiB raw (MAX_DEBUG_BINARY_BYTES) is
+// about 11 MiB encoded, so the bound leaves room for the JSON around it.
+const maxLineBytes = 16 << 20
 
 // ReadConsole parses console output. Lines starting with debugPrefix are
 // returned as debug events; everything else as log lines.
