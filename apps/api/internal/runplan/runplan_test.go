@@ -131,9 +131,15 @@ func TestBuildDebugMode(t *testing.T) {
 
 func TestBuildRejectsUnsupported(t *testing.T) {
 	in := baseInputs()
-	in.Request.Request.Protocol = domain.ProtocolWebSocket
+	in.Request.Request.Protocol = domain.Protocol("smtp")
 	if _, err := Build(in); err == nil {
-		t.Error("websocket should not be supported yet")
+		t.Error("an unknown protocol must be refused")
+	}
+	// WebSocket sessions run in this version.
+	in = baseInputs()
+	in.Request.Request.Protocol = domain.ProtocolWebSocket
+	if _, err := Build(in); err != nil {
+		t.Errorf("websocket: %v", err)
 	}
 	// GraphQL runs, and without checks it gets the default: 2xx and no errors field.
 	in = baseInputs()

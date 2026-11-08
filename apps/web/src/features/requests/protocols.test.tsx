@@ -61,3 +61,31 @@ describe('GraphQL editor', () => {
     expect(screen.getByLabelText('Query or mutation')).toHaveAttribute('readonly');
   });
 });
+
+describe('WebSocket editor', () => {
+  it('adds a step and reports the new steps list', async () => {
+    const onChange = vi.fn();
+    const spec: RequestSpec = {
+      ...newRequestSpec('ws'),
+      protocol: 'websocket',
+      ws: { subprotocols: [], sessionMode: 'steps', steps: [] },
+    };
+    render(
+      <ProtocolEditor
+        tab="steps"
+        spec={spec}
+        onChange={onChange}
+        readOnly={false}
+        knownVariables={new Set()}
+      />,
+    );
+    await userEvent.click(screen.getByRole('button', { name: 'Add step' }));
+    expect(onChange).toHaveBeenLastCalledWith({
+      ws: {
+        subprotocols: [],
+        sessionMode: 'steps',
+        steps: [{ type: 'send', payloadType: 'text', payload: '' }],
+      },
+    });
+  });
+});

@@ -143,6 +143,7 @@ func Build(in Inputs) (Plan, error) {
 				{Type: domain.CheckGraphQLNoErrors},
 			}
 		}
+	case domain.ProtocolWebSocket:
 	default:
 		return Plan{}, fmt.Errorf("protocol %s is not supported by the engine yet", req.Protocol)
 	}

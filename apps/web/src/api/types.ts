@@ -96,13 +96,43 @@ export interface RequestSpec {
   form: FormField[];
   graphql: GraphQLSpec | null;
   /** WebSocket steps are edited in phase 7; they round-trip untouched. */
-  ws: unknown;
+  ws: WSSpec | null;
   checks: Check[];
   settings: RequestSettings;
   insecureSkipTlsVerify: boolean;
   authMode: AuthMode;
   authProfileId: number | null;
   hooksScript: string | null;
+}
+
+export interface WSMatch {
+  type: 'contains' | 'regex' | 'jsonpath_equals';
+  value?: string;
+  path?: string;
+  equals?: unknown;
+}
+
+export interface WSStep {
+  type: 'send' | 'expect' | 'wait' | 'ping' | 'close';
+  payloadType?: string;
+  payload?: string;
+  match?: WSMatch;
+  timeoutMs?: number;
+  durationMs?: number;
+}
+
+export interface WSHold {
+  seconds: number;
+  everyMs: number;
+  payloadType: string;
+  payload: string;
+}
+
+export interface WSSpec {
+  subprotocols: string[];
+  sessionMode: 'steps' | 'hold';
+  steps: WSStep[];
+  hold?: WSHold | null;
 }
 
 export interface StoredRequest extends RequestSpec, Timestamps {

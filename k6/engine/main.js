@@ -22,6 +22,7 @@ import { emit, emitExchange, emitPrepared, setIteration, setMasker } from './deb
 import { createHelpers } from './helpers.js';
 import { createMasker } from './mask.js';
 import { prepareRest, executeRest } from './protocols/rest.js';
+import { runWebSocket } from './protocols/websocket.js';
 import { createScripting, ScriptError } from './scripting.js';
 import { createResolver } from './vars.js';
 
@@ -199,6 +200,13 @@ export default function (data) {
       emit('warning', 'dry run: the request was resolved but not sent, and authentication was not applied');
       for (const c of hookChecks) emit('warning', `check "${c.name}" ran in beforeRequest: ${c.passed ? 'passed' : 'failed'}`);
       for (const name of resolver.unresolved()) emit('warning', `unresolved variable {{${name}}}`);
+      return;
+    }
+
+    if (config.request.protocol === 'websocket') {
+      rt.begin(setupAuth);
+      // The session finishes on its socket events; think time would block them.
+      runWebSocket(config, resolver, rt, { debug, maxBodyBytes: config.debug.maxBodyBytes });
       return;
     }
 

@@ -98,6 +98,19 @@ secret manager, not in git.
 | `script_errors` counts hook failures without leaking the stack or the data: messages carry the line only | `scripting.js`, `TestScriptErrors` |
 | Dry runs do not contact the target unless asked; without it no credential is applied | `DryRun`, `TestDryRun` |
 
+## Implemented (phase 6-7)
+
+| Control | Where |
+| --- | --- |
+| GraphQL runs through the REST path: same auth, guards, allowlist and debug masking | `prepareRest` |
+| Mutations are never sent with GET (replayable by proxies and browsers) | `protocols/graphql.js` `isMutation` |
+| WebSocket handshakes go through the target guard (the API resolves the host before queueing) and every auth type applies to the handshake | `service.checkTarget`, `runWebSocket` |
+| A pending expect whose socket closes early is a failure, so a broken session cannot pass | `websocket.js` `finish` (tested) |
+
+**Not verified in phase 7:** k6's `--blacklist-ip` is documented for HTTP connections; that it also
+covers WebSocket connections was not tested. The API guard (layer 1) is tested for `ws://`
+targets. Treat layer 2 for WebSockets as unverified until a test shows it.
+
 ## Planned, by phase
 
 | Requirement | Phase |

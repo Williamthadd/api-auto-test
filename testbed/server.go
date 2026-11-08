@@ -102,6 +102,9 @@ func NewHandler(logger *slog.Logger) http.Handler {
 	mux.HandleFunc("/auth/apikey-query", requireAuth(func(r *http.Request) bool { return equal(r.URL.Query().Get("api_key"), APIKey) }, ""))
 
 	mux.HandleFunc("/graphql", s.graphql)
+	mux.HandleFunc("/ws/echo", wsEcho)
+	mux.HandleFunc("/ws/auth", wsAuth)
+	mux.HandleFunc("/ws/ticker", wsTicker)
 
 	// Introspection for tests.
 	mux.HandleFunc("GET /_testbed/requests", s.listRequests)

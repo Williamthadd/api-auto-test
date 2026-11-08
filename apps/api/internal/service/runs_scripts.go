@@ -153,6 +153,9 @@ func (s *Service) DryRun(ctx context.Context, a domain.Actor, requestID uint64, 
 	if err != nil {
 		return domain.DebugResult{}, err
 	}
+	if snap.Request.Protocol == domain.ProtocolWebSocket {
+		return domain.DebugResult{}, domain.Invalid("protocol", "dry runs are not available for WebSocket requests yet")
+	}
 	snap.Debug = &domain.DebugOptions{DryRun: !in.Send, Iterations: in.Iterations}
 	return s.runDebug(ctx, a, snap, in.EnvironmentID, nil)
 }

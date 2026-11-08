@@ -508,3 +508,31 @@ are not served over HTTP.
 the operation type and top-level field names (`hello`, `items`, `createItem`, `secret`, `boom`).
 That is enough to test every behavior the engine and checks rely on: 200 with an errors array,
 HTTP 400 for unknown fields, a protected field, and mutations with variables.
+
+## Phase 7 — WebSocket (simple scope)
+
+**D86. One engine path for WebSocket, on the k6 API that this k6 version ships.** The probe against
+k6 v1.8.2 showed the browser-style `k6/websockets` module (`new WebSocket(url, protocols,
+{headers})`, `onopen`, `onmessage`, `onclose`, `onerror`). `k6/ws` is not used. Steps are driven
+by socket events and timers, not by polling: k6 delivers socket events only while the VU is not
+blocked, so a `sleep`-based wait never sees the socket open (found by reproduction, and why the
+session code is event-driven).
+
+**D87. Session scope kept small.** Supported: send (text, JSON, binary base64), expect (contains,
+regex, JSONPath equals, with a timeout), wait, close, and hold (one message every N ms for N
+seconds). Each iteration is one connection. `ws_expect_latency_ms` is recorded per matched expect,
+measured from the last send. Not built in this phase: GraphQL subscriptions over
+`graphql-transport-ws`, ping on k6 sockets that lack it (the step reports a failed check instead),
+the live dashboard's WebSocket charts (the summary shows the expect checks and the latency
+threshold instead), and dry runs for WebSocket (the API refuses them).
+
+**D88. A pending expect fails when the socket closes first.** The server may close after its last
+message while an expect still waits; the expect is recorded as failed rather than dropped (found by
+an e2e test, since a dropped expect let a broken run pass).
+
+**D89. Think time and hooks do not apply to WebSocket iterations.** Think time would block socket
+events; hooks are for HTTP exchanges and are not wired to socket messages yet.
+
+**D90. The testbed uses `coder/websocket`** (ISC licence, already a dependency of the API). The
+endpoints are `/ws/echo`, `/ws/auth` (bearer header or `?token=`, which is how an api key in the
+query is tested) and `/ws/ticker` (numbered messages, then a close).

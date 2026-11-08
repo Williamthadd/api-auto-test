@@ -75,7 +75,7 @@ Base path: `/api/v1`. Every resource lives under a workspace:
 | `POST /workspaces/{w}/requests/{id}/script/dry-run` | editor | `{environmentId?, request?, iterations: 1–10, send, datasetId?, datasetStrategy?, datasetOnExhausted?}` → `DebugResult` with one entry per iteration in `iterations`. `send: false` (default in the UI) sends nothing and applies no auth |
 | `GET /workspaces/{w}/datasets/{id}/preview?limit=` | viewer | first rows (already listed in phase 1) |
 | `POST /workspaces/{w}/requests/{id}/send` | editor | debug Send (synchronous): `{environmentId?, request?}`, where `request` is unsaved editor state; returns a `DebugResult` |
-| `POST /workspaces/{w}/runs` | editor | start a load test (REST and GraphQL requests): `{requestId, environmentId?, loadProfileId \| load}`; returns `202` and the run |
+| `POST /workspaces/{w}/runs` | editor | start a load test (REST, GraphQL and WebSocket requests): `{requestId, environmentId?, loadProfileId \| load}`; returns `202` and the run |
 | `GET /workspaces/{w}/runs?kind=load\|debug&status=&requestId=&limit=&before=` | viewer | newest first; `nextBefore` cursor. Items include `summary` (once finished) and the `load` name/spec, but not the request snapshot |
 | `GET /workspaces/{w}/runs/{runId}` | viewer | snapshots, status, exit code, and the summary once finished |
 | `GET /workspaces/{w}/runs/{runId}/metrics` | viewer | per-second samples |
