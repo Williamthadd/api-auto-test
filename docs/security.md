@@ -120,6 +120,31 @@ targets. Treat layer 2 for WebSockets as unverified until a test shows it.
 | Docker/K8s runner: no host mounts, CPU/memory limits, egress restricted to target | 8 |
 | OIDC (JWKS validation, `sub` → `users.external_sub`) | 8 |
 
+## Threat model (phase 8)
+
+**Assets:** environment and auth-profile secrets; datasets (often per-user credentials); the
+workspace's ability to generate load; the API host (SSRF).
+
+**Actors:** workspace members (viewer, editor, owner) who write requests and scripts; the
+operator (global admin, kill switch, allowlist verification); the target services; any network
+peer that can reach the API.
+
+**Trust boundaries:** the browser to the API (session auth, CORS, rate limit); the API to the
+worker (Redis carries ids only; the worker re-reads MySQL and re-checks scripts); the worker to k6
+(a child process with a scrubbed environment and an isolated run directory); k6 to the target.
+
+| Threat | Mitigation | Status |
+| --- | --- | --- |
+| SSRF through the request URL, a token URL, a login URL, a redirect or a hook | Guard before queueing (layer 1), `--blacklist-ip` at connect time (layer 2, verified for HTTP), allowlist in production, engine-side host check for hooks | Layer 2 unverified for WebSocket |
+| Secret or token exfiltration through output | Redaction of stored values (plain, URL, base64, Basic), engine masking of acquired credentials, scrubbing of acquisition responses, write-only secrets | Implemented and tested |
+| A user script reads files or loads code | Import allowlist (parser), `open()` and `require()` removed at run time, no remote modules | Implemented; the k6 process still runs as the worker user |
+| Quota abuse (VUs, duration, concurrency, runs per day) | Checked under a row lock; rejected with the limit named; kill switch | Implemented |
+| Credential stuffing through login flows | One retry per second per VU on a failed login; a bad login fails the run at setup | Implemented |
+| Cross-workspace access | Every query filters by workspace; non-members get 404; tested | Implemented |
+| Local runner escapes its limits (CPU, memory, files) | None: local runner has no resource limits | **Open**: container runner not built |
+| Stored XSS in the UI | React escapes text; no `dangerouslySetInnerHTML`; Monaco is loaded from the bundle | Implemented |
+| Denial of the API by load traffic | Per-user token-bucket rate limit (in memory: one API instance only) | Partly: a shared limiter is needed for several API instances |
+
 ## Residual risk (to be expanded)
 
 - **Local runner isolation.** k6 runs as a child of the worker, with the worker's OS user and no

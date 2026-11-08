@@ -1,88 +1,127 @@
 # API Auto Test
 
 Design API requests Postman-style (REST, GraphQL, WebSocket) and run **load, stress, spike and soak
-tests** against them with [k6](https://k6.io). Self-hostable: Go API + worker, React UI, MySQL, Redis.
+tests** against them with [k6](https://k6.io). Self-hostable: a Go API and worker, a React UI,
+MySQL and Redis.
 
-> Status: **phase 7 (WebSocket)**. WebSocket requests send, expect, wait and close steps (or hold a
-> connection), with every auth type on the handshake. Earlier: **phase 6 (GraphQL)**. GraphQL requests have a query/variables editor, default checks (2xx and no
-> `errors`), the same auth and guards as REST, and run as load tests too. Earlier: **phase 5 (scripts and datasets)**. Hooks (`setup`, `beforeRequest`, `afterResponse`) run in k6 with a
-> Monaco editor, live validation and a dry run; datasets drive per-VU data and logins. Open the app, create an environment (for example
-> `baseUrl = http://127.0.0.1:8090`, the local testbed), a folder and a request, **Send** it, then
-> start a **load test** and watch the live dashboard. All auth types work: static (bearer, basic,
-> API key, digest) and acquired at run time (OAuth2, login flows, cookie sessions) with automatic
-> refresh and a **Test auth** button. Finished runs stay under **Runs**. Secrets are
-> encrypted and write-only; the SSRF guard, quotas and the allowlist are enforced. The HTTP API is in
-> [docs/api.md](docs/api.md); the build plan is [docs/PROMPT.md](docs/PROMPT.md) §10.
+> Status: **phase 8 (hardening and docs)**. All phases of [docs/PROMPT.md](docs/PROMPT.md) §10 have
+> a working core. The list of what is **not** built yet is at the end of this file.
 
-## Prerequisites
+## Quick start (about 10 minutes, mostly downloads)
 
-- Go 1.27+
-- Node.js 24+ (26 recommended, see `apps/web/.nvmrc`)
-- Docker with Compose v2
-- GNU make and bash (the macOS defaults are fine)
-- k6 is optional: `make dev` / `make tools` builds the pinned, unmodified k6 into `./bin`
-
-## Quick start
+Prerequisites: Go 1.27+, Node.js 24+ (see `apps/web/.nvmrc`), Docker with Compose v2, GNU make and bash.
 
 ```sh
 make dev
 ```
 
-This creates `.env` from `.env.example` if needed (and generates a local `APP_ENCRYPTION_KEY`),
-installs web dependencies, starts MySQL, Redis and the testbed in Docker, applies migrations, builds
-the Go binaries, then runs the API, worker and Vite dev server together. Ctrl-C stops all of them.
-Open http://localhost:5173. In dev mode every request is authenticated as a local user who owns a
-"Dev Workspace". In the UI: ⚙ next to the environment picker → new environment with `baseUrl`; New
-folder → ⋯ → New request; set the URL to `{{baseUrl}}/items`; **Send** (Ctrl/⌘+Enter); Save; **Load
-test** → pick a preset → Start. The same through the API (uses `jq`):
+`make dev` creates `.env` from `.env.example` and generates a local `APP_ENCRYPTION_KEY` (never
+printed), installs web dependencies, starts MySQL, Redis and the testbed in Docker, applies the
+migrations, builds the Go binaries and the pinned, unmodified k6 into `./bin`, and runs the API,
+worker and web server together. Ctrl-C stops them all.
+
+Open <http://localhost:5173>. Dev mode signs you in as a local user who owns "Dev Workspace".
+
+### First run in the UI
+
+1. ⚙ next to the environment picker: create an environment with `baseUrl = http://127.0.0.1:8090`
+   (the testbed). Add a secret variable too if you like; it is shown masked and never sent back.
+2. In the sidebar: **New folder**, then ⋯ → **New request**.
+3. Set the URL to `{{baseUrl}}/items` and press **Send** (Ctrl/⌘+Enter). Save with Ctrl/⌘+S.
+4. Open **Load test**, pick a preset and **Start load test**. The live dashboard opens; finished
+   runs stay under **Runs**, also after a reload.
+
+The testbed (`testbed/README.md`) is a target for every feature: REST methods, all auth types
+(bearer, basic, digest, API key, OAuth2, login flows, cookie sessions), GraphQL and WebSocket.
+
+### The same through the API
 
 ```sh
 API=http://127.0.0.1:8088/api/v1/workspaces/1; J='Content-Type: application/json'
+ENV=$(curl -s -H "$J" -X POST $API/environments -d '{"name":"local","variables":[{"key":"baseUrl","value":"http://127.0.0.1:8090","isSecret":false}]}' | jq .id)
 COL=$(curl -s -H "$J" -X POST $API/collections -d '{"name":"Testbed"}' | jq .id)
-REQ=$(curl -s -H "$J" -X POST $API/requests -d "{\"collectionId\":$COL,\"name\":\"items\",\"url\":\"http://127.0.0.1:8090/items\"}" | jq .id)
-curl -s -H "$J" -X POST $API/requests/$REQ/send | jq .response.status          # one request through k6
-curl -s -H "$J" -X POST $API/runs -d "{\"requestId\":$REQ,\"load\":{\"kind\":\"load\",\"spec\":{\"executor\":\"constant-vus\",\"vus\":5,\"durationSec\":10}}}" | jq .id
-curl -s $API/runs | jq '.items[0] | {id, status}'                              # then GET $API/runs/<id>
+REQ=$(curl -s -H "$J" -X POST $API/requests -d "{\"collectionId\":$COL,\"name\":\"items\",\"url\":\"{{baseUrl}}/items\"}" | jq .id)
+curl -s -H "$J" -X POST $API/requests/$REQ/send -d "{\"environmentId\":$ENV}" | jq .response.status
+curl -s -H "$J" -X POST $API/runs -d "{\"requestId\":$REQ,\"environmentId\":$ENV,\"load\":{\"name\":\"try\",\"kind\":\"load\",\"spec\":{\"executor\":\"constant-vus\",\"vus\":5,\"durationSec\":10,\"thinkTime\":{\"minMs\":0,\"maxMs\":0}},\"thresholds\":[]}}" | jq .id
 ```
 
-| URL | What |
+The full API is in [docs/api.md](docs/api.md).
+
+## Architecture
+
+```
+  browser ──HTTP/WebSocket──▶ API (Gin) ──SQL──▶ MySQL 8
+   (React)                      │   │
+                                │   └──queue, pub/sub, debug results──▶ Redis
+                                │
+                    guard + allowlist + quotas (checked before anything is queued)
+                                │
+                                ▼
+                         worker (Go) ──spawns──▶ k6 (unmodified, separate process)
+                                │                  │  runs k6/engine/*.js
+                                │                  │  reads config.json, hooks.js, dataset.json
+                                │                  ▼
+                                └◀── JSON metrics, console lines, summary ──  target services
+```
+
+- **Runs:** the MySQL `runs` table is the source of truth; the Redis queue carries ids only. The
+  worker claims a run atomically, writes an isolated run directory, executes k6, aggregates
+  per-second metrics and persists them. Abort and heartbeats keep the state honest.
+- **Engine:** the fixed scripts in `k6/engine/` read everything from `config.json`. User code
+  (hooks) is never interpolated into JavaScript; it is written verbatim, parsed and policy-checked
+  first, and cannot use `open()` or `require()`.
+- **Secrets:** AES-256-GCM at rest; reach k6 only as environment variables; masked in every output.
+- Details: [docs/architecture.md](docs/architecture.md), decisions: [docs/decisions.md](docs/decisions.md),
+  threat model: [docs/security.md](docs/security.md).
+
+Repository layout: `apps/api` (Go: `cmd/api`, `cmd/worker`, `cmd/migrate`, `cmd/admin`,
+`internal/...`), `apps/web` (React), `k6/engine` (k6 scripts), `testbed` (test target),
+`deploy` (Compose), `docs`.
+
+## Commands
+
+| Command | What it does |
 | --- | --- |
-| http://localhost:5173 | Web app (the System status panel should show MySQL, Redis and 1 worker as healthy) |
-| http://127.0.0.1:8088/api/v1/health | API health (JSON) |
-| http://127.0.0.1:8090/echo | Testbed echo endpoint ([testbed/README.md](testbed/README.md)) |
+| `make dev` | Everything above, then the dev servers |
+| `make test` | Go unit tests (race), engine tests (Node), web tests (Vitest) |
+| `make test-integration` | Also MySQL, Redis and end-to-end k6 runs against the testbed |
+| `make lint` | golangci-lint, ESLint, Prettier, TypeScript, sqlc check |
+| `make migrate-up` / `migrate-down` / `migrate-version` | Schema migrations |
+| `make gen-key` / `key-status` / `rotate-keys` | Encryption key management (see docs/security.md) |
+| `make infra-down` / `infra-reset` | Stop the containers / also delete the local data |
 
-The ports avoid common local clashes and are all bound to 127.0.0.1. Change them in `.env`.
+## Configuration
 
-## Everyday commands
+Environment variables only, documented in `.env.example`. The important ones:
+`ALLOW_PRIVATE_TARGETS` (true in dev, false in production), `REQUIRE_TARGET_ALLOWLIST`,
+`RUNS_DISABLED` (kill switch), `APP_ENCRYPTION_KEY` (keep it: losing it makes stored secrets
+unreadable), `K6_BIN` (defaults to the pinned `./bin/k6`).
 
-```sh
-make help              # list all targets
-make test              # unit tests (Go + web)
-make test-integration  # + MySQL/Redis integration tests (starts infra)
-make lint              # golangci-lint, ESLint, Prettier, tsc
-make fmt               # auto-format
-make migrate-up        # apply migrations   (migrate-down: roll back one)
-make infra-down        # stop containers    (infra-reset: also delete DB volume)
-make sqlc              # regenerate repository code after editing queries/*.sql
-make rotate-keys       # re-encrypt secrets after changing APP_ENCRYPTION_KEY (docs/security.md)
-```
+## What is not built yet
 
-## Repository layout
+These are real gaps, not planned polish. Each is recorded in `docs/decisions.md` (D91):
 
-```
-apps/api     Go API, worker and migrate CLI (Gin, MySQL, Redis, slog)
-apps/web     React + TypeScript + Vite + Tailwind UI
-k6/engine    fixed k6 engine scripts
-testbed      local target server for integration tests
-deploy       docker compose + Dockerfiles
-docs         architecture, security, decisions, licenses, spec
-```
+- A Docker or Kubernetes runner. The `Runner` interface is ready for it, but the local runner has
+  **no CPU or memory limits** and k6 runs as the worker's user.
+- OIDC authentication (`AUTH_MODE=oidc` is refused); only the dev user works.
+- A retention job for `run_metrics` and `audit_logs`.
+- Postman v2.1 and cURL import, collection export, HTML report export, and comparing two runs.
+- DNS and HTTP-file allowlist verification (manual verification by an admin works).
+- WebSocket and GraphQL subscriptions, and WebSocket charts on the live dashboard (WebSocket
+  runs report their expect checks and latency threshold, not live charts).
+- Introspection autocomplete for GraphQL.
+- A shared rate limiter: the per-user limit is in memory, so it applies per API instance.
+- Screenshots (the UI is described above instead).
 
-See [docs/api.md](docs/api.md) for the HTTP API,
-[docs/architecture.md](docs/architecture.md) for how a run flows through the system,
-[docs/security.md](docs/security.md) for the security model, and
-[docs/decisions.md](docs/decisions.md) for the choices made along the way.
+## Security
 
-## License note
+Read [docs/security.md](docs/security.md) before exposing the API anywhere. In short: the target
+guard refuses private and metadata addresses unless you allow them, production requires a verified
+allowlist, quotas are enforced before anything is queued, secrets are write-only, and hook scripts
+run inside k6 without file or module access. The default development setup is for your own machine
+only; it binds to 127.0.0.1.
 
-k6 is AGPL-3.0 and is used as an unmodified external binary. See [docs/licenses.md](docs/licenses.md).
+## Licenses
+
+k6 is AGPL-3.0 and runs unmodified as a separate process. Dependencies and their licenses are in
+[docs/licenses.md](docs/licenses.md). The project's own license has not been chosen yet.

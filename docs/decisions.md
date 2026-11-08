@@ -536,3 +536,14 @@ events; hooks are for HTTP exchanges and are not wired to socket messages yet.
 **D90. The testbed uses `coder/websocket`** (ISC licence, already a dependency of the API). The
 endpoints are `/ws/echo`, `/ws/auth` (bearer header or `?token=`, which is how an api key in the
 query is tested) and `/ws/ticker` (numbered messages, then a close).
+
+## Phase 8 — hardening and polish (what was done, and what was not)
+
+**D91. Scope.** The spec's phase 8 is larger than one budgeted session. Done: migrations verified
+up and down; the threat model in `docs/security.md`; licenses for everything added since phase 2;
+a README that covers setup, the first run and the verification steps. Not built, and listed in
+the README: the Docker and Kubernetes runner (the `Runner` interface is in place for it, and the
+local runner still has no CPU or memory limits), OIDC (the config refuses `AUTH_MODE=oidc`), a
+retention job for `run_metrics` and `audit_logs`, Postman v2.1 and cURL import, collection
+export, HTML report export, comparing two runs, DNS and HTTP-file allowlist verification (manual
+admin verification works), and screenshots.

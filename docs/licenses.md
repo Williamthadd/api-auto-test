@@ -30,3 +30,13 @@ MySQL Community Server (GPL-2.0) and Redis 8 (RSALv2 / SSPLv1 / AGPLv3) run as u
 images for local development and CI only.
 
 The project's own license has not been chosen yet. That is the repository owner's decision.
+
+## Phase 3–8 dependencies
+
+| Component | License | Used by |
+| --- | --- | --- |
+| react-router | MIT | web routing |
+| Recharts | MIT | live charts |
+| Monaco editor (monaco-editor) | MIT | script editor (bundled, no CDN) |
+| esbuild (Go package `github.com/evanw/esbuild`) | MIT | parsing hooks scripts before they run |
+| coder/websocket | ISC | API and testbed WebSocket support |
