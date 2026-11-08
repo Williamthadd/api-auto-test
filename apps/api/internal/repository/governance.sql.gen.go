@@ -256,6 +256,33 @@ func (q *Queries) ListAuditLogs(ctx context.Context, arg ListAuditLogsParams) ([
 	return items, nil
 }
 
+const listVerifiedAllowlistHosts = `-- name: ListVerifiedAllowlistHosts :many
+SELECT host FROM target_allowlist WHERE workspace_id = ? AND verified_at IS NOT NULL ORDER BY host
+`
+
+func (q *Queries) ListVerifiedAllowlistHosts(ctx context.Context, workspaceID uint64) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, listVerifiedAllowlistHosts, workspaceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var host string
+		if err := rows.Scan(&host); err != nil {
+			return nil, err
+		}
+		items = append(items, host)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const markAllowlistVerified = `-- name: MarkAllowlistVerified :execrows
 UPDATE target_allowlist SET verify_method = ?, verified_at = CURRENT_TIMESTAMP(3)
 WHERE id = ? AND workspace_id = ?

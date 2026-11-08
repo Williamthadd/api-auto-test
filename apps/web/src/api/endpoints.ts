@@ -3,6 +3,9 @@ import {
   parseAuthProfile,
   parseAuthProfiles,
   parseCollection,
+  parseDataset,
+  parseDatasetPreview,
+  parseDatasets,
   parseDebugResult,
   parseEnvironment,
   parseEnvironments,
@@ -15,6 +18,7 @@ import {
   parseRequest,
   parseRun,
   parseRunPage,
+  parseScriptValidation,
   parseTree,
   parseWorkspace,
 } from './parse';
@@ -24,7 +28,11 @@ import type {
   Collection,
   CollectionSpec,
   CollectionTree,
+  Dataset,
+  DatasetPreview,
+  DatasetUse,
   DebugResult,
+  DryRunInput,
   Environment,
   EnvironmentInput,
   LoadProfile,
@@ -36,6 +44,7 @@ import type {
   Run,
   RunLog,
   RunPage,
+  ScriptValidation,
   SendInput,
   StoredRequest,
   Workspace,
@@ -175,6 +184,61 @@ export async function sendRequest(
   );
 }
 
+/** Checks hooks script text without running it: syntax (with line numbers) and the import policy. */
+export async function validateScript(
+  workspaceId: number,
+  script: string,
+): Promise<ScriptValidation> {
+  return parseScriptValidation(
+    await call(`${ws(workspaceId)}/script/validate`, 'POST', { script }),
+  );
+}
+
+/** Resolves the request through the engine with its hooks for a few iterations; with send false nothing is sent. */
+export async function dryRunScript(
+  workspaceId: number,
+  requestId: number,
+  input: DryRunInput,
+): Promise<DebugResult> {
+  return parseDebugResult(
+    await call(`${ws(workspaceId)}/requests/${String(requestId)}/script/dry-run`, 'POST', input),
+  );
+}
+
+// --- datasets --------------------------------------------------------------
+
+export async function fetchDatasets(workspaceId: number): Promise<Dataset[]> {
+  return parseDatasets(await apiFetch(`${ws(workspaceId)}/datasets`));
+}
+
+export async function uploadDataset(
+  workspaceId: number,
+  file: File,
+  name: string,
+): Promise<Dataset> {
+  const form = new FormData();
+  form.set('name', name);
+  form.set('file', file);
+  // No Content-Type header: the browser adds the multipart boundary.
+  return parseDataset(
+    await apiFetch(`${ws(workspaceId)}/datasets`, { method: 'POST', body: form }),
+  );
+}
+
+export async function previewDataset(
+  workspaceId: number,
+  id: number,
+  limit = 20,
+): Promise<DatasetPreview> {
+  return parseDatasetPreview(
+    await apiFetch(`${ws(workspaceId)}/datasets/${String(id)}/preview${query({ limit })}`),
+  );
+}
+
+export async function deleteDataset(workspaceId: number, id: number): Promise<void> {
+  await call(`${ws(workspaceId)}/datasets/${String(id)}`, 'DELETE');
+}
+
 // --- environments ----------------------------------------------------------
 
 export async function fetchEnvironments(workspaceId: number): Promise<Environment[]> {
@@ -287,9 +351,7 @@ export async function startRun(
     requestId: number;
     environmentId: number | null;
     load: LoadProfileSpec;
-    datasetId?: number;
-    datasetStrategy?: string;
-  },
+  } & DatasetUse,
 ): Promise<Run> {
   return parseRun(await call(`${ws(workspaceId)}/runs`, 'POST', input));
 }

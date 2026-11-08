@@ -11,6 +11,8 @@ export const qk = {
   authProfiles: (ws: number) => ['ws', ws, 'auth-profiles'] as const,
   loadProfiles: (ws: number) => ['ws', ws, 'load-profiles'] as const,
   datasets: (ws: number) => ['ws', ws, 'datasets'] as const,
+  datasetPreview: (ws: number, id: number) => ['ws', ws, 'dataset', id, 'preview'] as const,
+  scriptCheck: (ws: number, script: string) => ['ws', ws, 'script-check', script] as const,
   runs: (ws: number, f?: RunListFilter) =>
     f ? (['ws', ws, 'runs', f] as const) : (['ws', ws, 'runs'] as const),
   run: (ws: number, id: string) => ['ws', ws, 'run', id] as const,

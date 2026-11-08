@@ -28,6 +28,7 @@ const (
 	ConsoleFile = "console.log"
 	SummaryFile = "summary.json"
 	EntryFile   = "main.js"
+	DatasetFile = "dataset.json"
 )
 
 // DebugPrefix marks structured lines emitted by the engine in debug mode.
@@ -41,12 +42,23 @@ var TrendStats = []string{"avg", "min", "med", "max", "p(90)", "p(95)", "p(99)"}
 
 // Inputs are everything Build needs. Secret values are only placed in Env.
 type Inputs struct {
-	Mode       domain.RunKind
-	Request    domain.RunRequestSnapshot
-	Load       domain.RunLoadSnapshot // ignored in debug mode
-	AuthTest   bool                   // debug only: just acquire the profile's credential
-	EnvSecrets map[string]string      // environment secret variables by key
-	Auth       map[string]string      // auth profile secrets by key
+	Mode     domain.RunKind
+	Request  domain.RunRequestSnapshot
+	Load     domain.RunLoadSnapshot // ignored in debug mode
+	AuthTest bool                   // debug only: just acquire the profile's credential
+	// DryRun (debug only) resolves the request and runs the hooks without sending it.
+	DryRun bool
+	// Iterations (debug only) is how many iterations to run (default 1).
+	Iterations int
+	// AllowedHosts, when non-nil, are the only hosts the final request URL may
+	// have (set when a workspace allowlist is required, so a hook cannot move
+	// the load to a host that was never verified).
+	AllowedHosts []string
+	// DatasetSecrets are the values of the dataset's credential-like columns,
+	// masked in all output like secrets.
+	DatasetSecrets []string
+	EnvSecrets     map[string]string // environment secret variables by key
+	Auth           map[string]string // auth profile secrets by key
 	// BlockedCIDRs come from the target guard; empty when private targets are allowed.
 	BlockedCIDRs   []string
 	MaxDebugBody   int
@@ -85,11 +97,24 @@ type EngineConfig struct {
 	Debug      EngineDebug        `json:"debug"`
 	NeedsBody  bool               `json:"needsBody"`
 	Options    map[string]any     `json:"options"`
+	Dataset    *EngineDataset     `json:"dataset,omitempty"`
+	// AllowedHosts is null when requests may go to any host that passes the guard.
+	AllowedHosts []string `json:"allowedHosts"`
+}
+
+// EngineDataset tells the engine how to pick rows from dataset.json.
+type EngineDataset struct {
+	Strategy    string   `json:"strategy"`
+	OnExhausted string   `json:"onExhausted"`
+	Columns     []string `json:"columns"`
+	Rows        uint32   `json:"rows"`
 }
 
 // EngineDebug configures debug-mode capture.
 type EngineDebug struct {
 	MaxBodyBytes int `json:"maxBodyBytes"`
+	// Send is false for a dry run: the request is resolved and shown, not sent.
+	Send bool `json:"send"`
 }
 
 // engineAuthTypes are the auth types the engine can apply: static credentials
@@ -115,9 +140,16 @@ func Build(in Inputs) (Plan, error) {
 	var secretValues []string
 	var basics []redact.Basic
 
+	// The hooks script is written to hooks.js verbatim (so line numbers match the
+	// editor); it does not belong in config.json as well.
+	req.HooksScript = nil
 	cfg := EngineConfig{
 		Version: 1, Mode: in.Mode, AuthTest: in.AuthTest && in.Mode == domain.RunKindDebug, Request: req, Vars: map[string]string{}, SecretVars: map[string]string{},
-		Debug: EngineDebug{MaxBodyBytes: in.MaxDebugBody},
+		Debug: EngineDebug{MaxBodyBytes: in.MaxDebugBody, Send: !in.DryRun}, AllowedHosts: in.AllowedHosts,
+	}
+	if ds := in.Request.Dataset; ds != nil {
+		cfg.Dataset = &EngineDataset{Strategy: ds.Strategy, OnExhausted: ds.OnExhausted, Columns: ds.Columns, Rows: ds.Rows}
+		secretValues = append(secretValues, in.DatasetSecrets...)
 	}
 	if e := in.Request.Environment; e != nil {
 		for k, v := range e.Vars {
@@ -178,7 +210,7 @@ func Build(in Inputs) (Plan, error) {
 	switch in.Mode {
 	case domain.RunKindDebug:
 		options["scenarios"] = map[string]any{"main": map[string]any{
-			"executor": domain.ExecPerVUIterations, "vus": 1, "iterations": 1,
+			"executor": domain.ExecPerVUIterations, "vus": 1, "iterations": max(1, in.Iterations),
 			"maxDuration": seconds(int(in.DebugTimeout.Seconds())),
 		}}
 		timeout = in.DebugTimeout + 10*time.Second

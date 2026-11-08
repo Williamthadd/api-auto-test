@@ -237,7 +237,7 @@ func (q *Queries) GetRunByPublicID(ctx context.Context, publicID string) (Run, e
 }
 
 const getRunSummary = `-- name: GetRunSummary :one
-SELECT run_id, total_requests, failed_requests, error_rate, avg_rps, max_vus, dur_avg_ms, dur_p50_ms, dur_p90_ms, dur_p95_ms, dur_p99_ms, dur_max_ms, data_sent_bytes, data_recv_bytes, thresholds_result, checks, status_codes, raw_summary FROM run_summaries WHERE run_id = ?
+SELECT run_id, total_requests, failed_requests, error_rate, avg_rps, max_vus, dur_avg_ms, dur_p50_ms, dur_p90_ms, dur_p95_ms, dur_p99_ms, dur_max_ms, data_sent_bytes, data_recv_bytes, thresholds_result, checks, status_codes, raw_summary, script_errors FROM run_summaries WHERE run_id = ?
 `
 
 func (q *Queries) GetRunSummary(ctx context.Context, runID uint64) (RunSummary, error) {
@@ -262,6 +262,7 @@ func (q *Queries) GetRunSummary(ctx context.Context, runID uint64) (RunSummary, 
 		&i.Checks,
 		&i.StatusCodes,
 		&i.RawSummary,
+		&i.ScriptErrors,
 	)
 	return i, err
 }
@@ -469,7 +470,7 @@ func (q *Queries) ListRunMetrics(ctx context.Context, runID uint64) ([]RunMetric
 }
 
 const listRunSummaries = `-- name: ListRunSummaries :many
-SELECT run_id, total_requests, failed_requests, error_rate, avg_rps, max_vus, dur_avg_ms, dur_p50_ms, dur_p90_ms, dur_p95_ms, dur_p99_ms, dur_max_ms, data_sent_bytes, data_recv_bytes, thresholds_result, checks, status_codes, raw_summary FROM run_summaries WHERE run_id IN (/*SLICE:run_ids*/?)
+SELECT run_id, total_requests, failed_requests, error_rate, avg_rps, max_vus, dur_avg_ms, dur_p50_ms, dur_p90_ms, dur_p95_ms, dur_p99_ms, dur_max_ms, data_sent_bytes, data_recv_bytes, thresholds_result, checks, status_codes, raw_summary, script_errors FROM run_summaries WHERE run_id IN (/*SLICE:run_ids*/?)
 `
 
 // Summaries for a page of runs already filtered by workspace (ListRuns).
@@ -511,6 +512,7 @@ func (q *Queries) ListRunSummaries(ctx context.Context, runIds []uint64) ([]RunS
 			&i.Checks,
 			&i.StatusCodes,
 			&i.RawSummary,
+			&i.ScriptErrors,
 		); err != nil {
 			return nil, err
 		}
@@ -621,9 +623,9 @@ func (q *Queries) RequestRunAbort(ctx context.Context, arg RequestRunAbortParams
 
 const upsertRunSummary = `-- name: UpsertRunSummary :exec
 REPLACE INTO run_summaries (run_id, total_requests, failed_requests, error_rate, avg_rps, max_vus,
-  dur_avg_ms, dur_p50_ms, dur_p90_ms, dur_p95_ms, dur_p99_ms, dur_max_ms, data_sent_bytes, data_recv_bytes,
+  dur_avg_ms, dur_p50_ms, dur_p90_ms, dur_p95_ms, dur_p99_ms, dur_max_ms, data_sent_bytes, data_recv_bytes, script_errors,
   thresholds_result, checks, status_codes, raw_summary)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 `
 
 type UpsertRunSummaryParams struct {
@@ -641,6 +643,7 @@ type UpsertRunSummaryParams struct {
 	DurMaxMs         string
 	DataSentBytes    uint64
 	DataRecvBytes    uint64
+	ScriptErrors     uint64
 	ThresholdsResult dbtypes.NullJSON
 	Checks           dbtypes.NullJSON
 	StatusCodes      dbtypes.NullJSON
@@ -663,6 +666,7 @@ func (q *Queries) UpsertRunSummary(ctx context.Context, arg UpsertRunSummaryPara
 		arg.DurMaxMs,
 		arg.DataSentBytes,
 		arg.DataRecvBytes,
+		arg.ScriptErrors,
 		arg.ThresholdsResult,
 		arg.Checks,
 		arg.StatusCodes,

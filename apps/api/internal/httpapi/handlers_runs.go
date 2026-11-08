@@ -58,6 +58,39 @@ func (h *api) sendRequest(c *gin.Context) (int, any, error) {
 	return http.StatusOK, res, err
 }
 
+// validateScript checks hooks script text without running it. It is served
+// both per request (/requests/:id/script/validate) and for a folder's script
+// (/script/validate).
+func (h *api) validateScript(c *gin.Context) (int, any, error) {
+	if c.Param("id") != "" {
+		if _, err := idParam(c, "id"); err != nil {
+			return 0, nil, err
+		}
+	}
+	var body struct {
+		Script string `json:"script"`
+	}
+	if err := decodeJSON(c, &body); err != nil {
+		return 0, nil, err
+	}
+	res, err := h.svc.ValidateHooks(c.Request.Context(), actorFrom(c), body.Script)
+	return http.StatusOK, res, err
+}
+
+// dryRunScript resolves a request through the engine with the user's hooks.
+func (h *api) dryRunScript(c *gin.Context) (int, any, error) {
+	id, err := idParam(c, "id")
+	if err != nil {
+		return 0, nil, err
+	}
+	var body domain.DryRunInput
+	if err := decodeJSON(c, &body); err != nil {
+		return 0, nil, err
+	}
+	res, err := h.svc.DryRun(c.Request.Context(), actorFrom(c), id, body)
+	return http.StatusOK, res, err
+}
+
 type runsPage struct {
 	Items      []domain.Run `json:"items"`
 	NextBefore *uint64      `json:"nextBefore"`

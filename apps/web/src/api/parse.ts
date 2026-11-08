@@ -3,6 +3,8 @@ import type {
   AuthProfile,
   Collection,
   CollectionTree,
+  Dataset,
+  DatasetPreview,
   DebugResult,
   Environment,
   LoadProfile,
@@ -13,6 +15,7 @@ import type {
   RunEvent,
   RunLog,
   RunPage,
+  ScriptValidation,
   StoredRequest,
   Workspace,
 } from './types';
@@ -130,6 +133,27 @@ export function parseLoadProfiles(v: unknown): LoadProfile[] {
   return array(record(v, 'load profiles').items, 'load profiles').map(parseLoadProfile);
 }
 
+export function parseDataset(v: unknown): Dataset {
+  const o = record(v, 'dataset');
+  number(o.id, 'dataset');
+  string(o.name, 'dataset');
+  return { ...o, columns: list(o.columns) } as unknown as Dataset;
+}
+
+export function parseDatasets(v: unknown): Dataset[] {
+  return array(record(v, 'datasets').items, 'datasets').map(parseDataset);
+}
+
+export function parseDatasetPreview(v: unknown): DatasetPreview {
+  const o = record(v, 'dataset preview');
+  return { ...o, columns: list(o.columns), rows: list(o.rows) } as unknown as DatasetPreview;
+}
+
+export function parseScriptValidation(v: unknown): ScriptValidation {
+  const o = record(v, 'script validation');
+  return { valid: o.valid === true, issues: list(o.issues) as ScriptValidation['issues'] };
+}
+
 export function parseQuota(v: unknown): Quota {
   const o = record(v, 'quota');
   number(o.maxVus, 'quota');
@@ -147,6 +171,7 @@ export function parseRun(v: unknown): Run {
       thresholds: list(o.summary.thresholds),
       checks: list(o.summary.checks),
       statusCodes: isRecord(o.summary.statusCodes) ? o.summary.statusCodes : {},
+      scriptErrors: typeof o.summary.scriptErrors === 'number' ? o.summary.scriptErrors : 0,
     };
   }
   if (isRecord(o.load)) out.load = { ...o.load, thresholds: list(o.load.thresholds) };
@@ -178,6 +203,17 @@ export function parseDebugResult(v: unknown): DebugResult {
     response: isRecord(o.response) ? o.response : null,
     checks: list(o.checks),
     auth: list(o.auth),
+    iterations: list(o.iterations).map((it) => {
+      const i = isRecord(it) ? it : {};
+      return {
+        ...i,
+        request: isRecord(i.request) ? i.request : null,
+        response: isRecord(i.response) ? i.response : null,
+        checks: list(i.checks),
+        auth: list(i.auth),
+        warnings: list(i.warnings),
+      };
+    }),
     logs: list(o.logs),
     warnings: list(o.warnings),
   } as unknown as DebugResult;

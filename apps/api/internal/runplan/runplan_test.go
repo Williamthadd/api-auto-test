@@ -298,3 +298,114 @@ func TestScenarioAndThresholds(t *testing.T) {
 		t.Errorf("abortOnFail = %v", th["http_req_duration"][1])
 	}
 }
+
+func TestBuildKeepsTheScriptOutOfTheConfig(t *testing.T) {
+	in := baseInputs()
+	script := "export function beforeRequest(ctx) { return { vars: { marker: 'script-body-marker' } }; }"
+	in.Request.Request.HooksScript = &script
+	p, err := Build(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// hooks.js carries the script verbatim; duplicating it in config.json would only bloat it.
+	if strings.Contains(string(p.Config), "script-body-marker") {
+		t.Error("the hooks script was copied into config.json")
+	}
+	if in.Request.Request.HooksScript == nil || *in.Request.Request.HooksScript != script {
+		t.Error("Build must not modify the caller's snapshot")
+	}
+}
+
+func TestBuildDatasetConfigAndMasking(t *testing.T) {
+	in := baseInputs()
+	in.Request.Dataset = &domain.DatasetSnapshot{ID: 4, Name: "accounts", Strategy: "per-vu", OnExhausted: "stop", Columns: []string{"username", "password"}, Rows: 3}
+	in.DatasetSecrets = []string{"alice-pw-1", "bob-pw-2"}
+	p, err := Build(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cfg EngineConfig
+	if err := json.Unmarshal(p.Config, &cfg); err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Dataset == nil || cfg.Dataset.Strategy != "per-vu" || cfg.Dataset.Rows != 3 || len(cfg.Dataset.Columns) != 2 {
+		t.Errorf("dataset config = %+v", cfg.Dataset)
+	}
+	// Dataset content never goes into the config or the command line, but credential-like values are masked in output.
+	for _, v := range in.DatasetSecrets {
+		if strings.Contains(string(p.Config), v) || strings.Contains(strings.Join(p.Args, " "), v) {
+			t.Errorf("dataset value %q leaked into config.json or argv", v)
+		}
+		if got := p.Redactor.String("password=" + v); strings.Contains(got, v) {
+			t.Errorf("redactor missed dataset value %q: %q", v, got)
+		}
+	}
+	// A run without a dataset has no dataset section.
+	p, err = Build(baseInputs())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(p.Config), `"dataset"`) {
+		t.Error("dataset section present without a dataset")
+	}
+}
+
+func TestBuildHostPolicy(t *testing.T) {
+	hosts := func(in Inputs) any {
+		p, err := Build(in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var raw map[string]any
+		if err := json.Unmarshal(p.Config, &raw); err != nil {
+			t.Fatal(err)
+		}
+		v, ok := raw["allowedHosts"]
+		if !ok {
+			t.Fatal("allowedHosts must always be present (null = unrestricted)")
+		}
+		return v
+	}
+	if v := hosts(baseInputs()); v != nil {
+		t.Errorf("without a policy allowedHosts = %v, want null", v)
+	}
+	in := baseInputs()
+	in.AllowedHosts = []string{"api.example.com", "127.0.0.1"}
+	list, ok := hosts(in).([]any)
+	if !ok || len(list) != 2 || list[0] != "api.example.com" {
+		t.Errorf("allowedHosts = %v", list)
+	}
+}
+
+func TestBuildDryRunAndIterations(t *testing.T) {
+	scenarioOf := func(p Plan) map[string]any {
+		var cfg EngineConfig
+		if err := json.Unmarshal(p.Config, &cfg); err != nil {
+			t.Fatal(err)
+		}
+		sc, ok := cfg.Options["scenarios"].(map[string]any)
+		if !ok {
+			t.Fatal("no scenarios")
+		}
+		main, _ := sc["main"].(map[string]any)
+		return main
+	}
+	in := baseInputs()
+	in.Mode, in.DryRun, in.Iterations = domain.RunKindDebug, true, 3
+	p, err := Build(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cfg EngineConfig
+	_ = json.Unmarshal(p.Config, &cfg)
+	if cfg.Debug.Send || scenarioOf(p)["iterations"] != float64(3) || scenarioOf(p)["vus"] != float64(1) {
+		t.Errorf("dry run: send=%v scenario=%v", cfg.Debug.Send, scenarioOf(p))
+	}
+
+	in.DryRun, in.Iterations = false, 0
+	p, _ = Build(in)
+	_ = json.Unmarshal(p.Config, &cfg)
+	if !cfg.Debug.Send || scenarioOf(p)["iterations"] != float64(1) {
+		t.Errorf("default debug run: send=%v scenario=%v", cfg.Debug.Send, scenarioOf(p))
+	}
+}

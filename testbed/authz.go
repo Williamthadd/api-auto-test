@@ -29,6 +29,15 @@ const (
 	maxIssuedTokensRetained = 20000
 )
 
+// testUsers can log in at /login (and use the password grant: testuser only).
+// Several accounts let tests show that each VU used its own dataset row.
+var testUsers = map[string]string{
+	BasicUser: BasicPass,
+	"alice":   "alice-pw-1",
+	"bob":     "bob-pw-2",
+	"carol":   "carol-pw-3",
+}
+
 type oauthClient struct {
 	secret string
 	// actual is how long issued tokens really live; claimed is the expires_in sent to clients.
@@ -66,6 +75,8 @@ type authState struct {
 	oauth401      int
 	seenTokens    map[string]bool
 
+	loginsByUser  map[string]int
+	sessionByUser map[string]int
 	logins        int
 	loginFailures int
 	sessionOK     int
@@ -93,6 +104,8 @@ func (a *authState) reset() {
 	a.tokenRequests = map[string]int{}
 	a.seenTokens = map[string]bool{}
 	a.seenSessions = map[string]bool{}
+	a.loginsByUser = map[string]int{}
+	a.sessionByUser = map[string]int{}
 	a.tokensIssued, a.oauthOK, a.oauth401 = 0, 0, 0
 	a.logins, a.loginFailures, a.sessionOK, a.session401 = 0, 0, 0, 0
 	a.digestChallenges, a.digestOK = 0, 0
@@ -336,7 +349,7 @@ func (a *authState) login(w http.ResponseWriter, r *http.Request) {
 	} else {
 		user, pass = r.PostFormValue("username"), r.PostFormValue("password")
 	}
-	if !equal(user, BasicUser) || !equal(pass, BasicPass) {
+	if want, ok := testUsers[user]; !ok || !equal(pass, want) {
 		a.mu.Lock()
 		a.loginFailures++
 		a.mu.Unlock()
@@ -351,6 +364,7 @@ func (a *authState) login(w http.ResponseWriter, r *http.Request) {
 	a.mu.Lock()
 	a.sessions[tok] = session{user: user, expires: time.Now().Add(ttl)}
 	a.logins++
+	a.loginsByUser[user]++
 	a.mu.Unlock()
 
 	switch r.URL.Query().Get("variant") {
@@ -385,6 +399,7 @@ func (a *authState) sessionProtected(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.sessionOK++
+	a.sessionByUser[s.user]++
 	a.seenSessions[tok] = true
 	writeJSON(w, http.StatusOK, map[string]any{"authenticated": true, "via": via, "user": s.user})
 }
@@ -405,6 +420,7 @@ func (a *authState) stats(w http.ResponseWriter, _ *http.Request) {
 		},
 		"login": map[string]any{
 			"logins": a.logins, "loginFailures": a.loginFailures, "protectedOK": a.sessionOK,
+			"loginsByUser": a.loginsByUser, "protectedByUser": a.sessionByUser,
 			"protected401": a.session401, "distinctSessionsSeen": len(a.seenSessions),
 		},
 		"digest": map[string]any{"challenges": a.digestChallenges, "ok": a.digestOK},

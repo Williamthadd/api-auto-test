@@ -71,6 +71,8 @@ func ParseSummary(data []byte, statusCodes map[string]uint64, maxVUs uint32) (do
 		},
 		DataSent:     uint64(val("data_sent", "count")),
 		DataReceived: uint64(val("data_received", "count")),
+		// Absent from the summary when no hook ever threw.
+		ScriptErrors: uint64(val("script_errors", "count")),
 		StatusCodes:  statusCodes,
 		Thresholds:   []domain.ThresholdResult{},
 		Checks:       []domain.CheckResult{},

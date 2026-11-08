@@ -70,6 +70,10 @@ Base path: `/api/v1`. Every resource lives under a workspace:
 | `GET/POST /workspaces/{w}/datasets` · `GET/DELETE …/{id}` | viewer/editor | POST is multipart: `file` (required), `name`, `format` |
 | `GET /workspaces/{w}/datasets/{id}/preview?limit=` | viewer | up to 100 rows (default 20) |
 | `POST /workspaces/{w}/auth-profiles/{id}/test` | editor | "Test auth": `{environmentId?}`. The worker acquires the profile's credential once (OAuth2 token or login) and returns a `DebugResult` with the exchange and `auth` steps, all secrets masked. `400` for static types. Token/login URLs go through the guard and allowlist; audited as `auth_profile.test` |
+| `POST /workspaces/{w}/script/validate` | viewer | `{script}` → `{valid, issues: [{line, column, message}]}`. Syntax and import policy; nothing is run |
+| `POST /workspaces/{w}/requests/{id}/script/validate` | viewer | same, for the request's own script |
+| `POST /workspaces/{w}/requests/{id}/script/dry-run` | editor | `{environmentId?, request?, iterations: 1–10, send, datasetId?, datasetStrategy?, datasetOnExhausted?}` → `DebugResult` with one entry per iteration in `iterations`. `send: false` (default in the UI) sends nothing and applies no auth |
+| `GET /workspaces/{w}/datasets/{id}/preview?limit=` | viewer | first rows (already listed in phase 1) |
 | `POST /workspaces/{w}/requests/{id}/send` | editor | debug Send (synchronous): `{environmentId?, request?}`, where `request` is unsaved editor state; returns a `DebugResult` |
 | `POST /workspaces/{w}/runs` | editor | start a load test: `{requestId, environmentId?, loadProfileId \| load}`; returns `202` and the run |
 | `GET /workspaces/{w}/runs?kind=load\|debug&status=&requestId=&limit=&before=` | viewer | newest first; `nextBefore` cursor. Items include `summary` (once finished) and the `load` name/spec, but not the request snapshot |
@@ -183,6 +187,7 @@ be known before the run starts.
   "response": { "status": 200, "proto": "HTTP/1.1", "headers": {…}, "body": "…", "bodyBytes": 512, "bodyTruncated": false,
                 "timings": {"duration": 1.2, "waiting": 0.9, …}, "error": "", "errorCode": 0 },
   "checks":   [{"name": "status is 2xx", "passed": true}],
+  "iterations": [{"iteration": 0, "request": {…}, "response": null, "checks": [], "auth": [], "warnings": []}],  // dry runs and multi-iteration debug
   "auth":     [{"step": "oauth2 client_credentials", "method": "POST", "url": "http://…/oauth/token",
                 "status": 200, "ok": true, "expiresInSec": 3600}],   // how credentials were obtained; never the credential
   "logs": [], "warnings": ["unresolved variable {{nope}}"], "error": ""

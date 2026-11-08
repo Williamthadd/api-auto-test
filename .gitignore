@@ -27,3 +27,10 @@ node_modules/
 .vscode/*
 !.vscode/extensions.json
 !.vscode/settings.json
+
+# Compiled binaries built next to their sources (go build ./... in a single-main module)
+/testbed/testbed
+/apps/api/api
+/apps/api/worker
+/apps/api/migrate
+/apps/api/admin

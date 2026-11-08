@@ -10,8 +10,10 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -23,6 +25,7 @@ import (
 	"github.com/williamthadd/api-auto-test/apps/api/internal/redact"
 	"github.com/williamthadd/api-auto-test/apps/api/internal/runner"
 	"github.com/williamthadd/api-auto-test/apps/api/internal/runplan"
+	"github.com/williamthadd/api-auto-test/apps/api/internal/scriptcheck"
 	"github.com/williamthadd/api-auto-test/apps/api/internal/service"
 )
 
@@ -183,8 +186,19 @@ func (w *Worker) publishStatus(ctx context.Context, job *service.RunJob, st doma
 	_ = w.q.Publish(ctx, job.PublicID, domain.RunEvent{Type: "status", Run: &run})
 }
 
-// prepareDir creates the isolated run directory with the engine, config and hooks.
-func (w *Worker) prepareDir(dir string, plan runplan.Plan) error {
+// prepareDir creates the isolated run directory with the engine, config, hooks
+// and dataset.
+//
+// script is the user's hooks module and is written verbatim (so error line
+// numbers match the editor). It is checked again here, even though the API
+// checked it before queueing: the worker does not trust stored data, and an
+// import of anything but a k6 built-in module would make k6 fetch code
+// through its module loader, which the target guard does not cover.
+func (w *Worker) prepareDir(dir string, plan runplan.Plan, script string, dataset []byte) error {
+	if issues := scriptcheck.Check(script); len(issues) > 0 {
+		first := issues[0]
+		return fmt.Errorf("the hooks script was refused (line %d:%d): %s", first.Line, first.Column, first.Message)
+	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return fmt.Errorf("create run dir: %w", err)
 	}
@@ -217,9 +231,18 @@ func (w *Worker) prepareDir(dir string, plan runplan.Plan) error {
 	if err := os.WriteFile(filepath.Join(dir, runplan.ConfigFile), plan.Config, 0o600); err != nil {
 		return fmt.Errorf("write config: %w", err)
 	}
-	// Custom hooks arrive in phase 5; main.js always imports this module.
-	if err := os.WriteFile(filepath.Join(dir, runplan.HooksFile), []byte("// no hooks\nexport {};\n"), 0o600); err != nil {
+	// main.js always imports hooks.js: an empty module when the request has no script.
+	hooks := script
+	if strings.TrimSpace(hooks) == "" {
+		hooks = "// no hooks\nexport {};\n"
+	}
+	if err := os.WriteFile(filepath.Join(dir, runplan.HooksFile), []byte(hooks), 0o600); err != nil {
 		return fmt.Errorf("write hooks: %w", err)
+	}
+	if dataset != nil {
+		if err := os.WriteFile(filepath.Join(dir, runplan.DatasetFile), dataset, 0o600); err != nil {
+			return fmt.Errorf("write dataset: %w", err)
+		}
 	}
 	return nil
 }
@@ -252,12 +275,16 @@ func (w *Worker) execute(ctx context.Context, job *service.RunJob) (service.RunO
 	fail := func(msg string) (service.RunOutcome, *domain.DebugResult) {
 		return service.RunOutcome{Status: domain.RunError, Error: msg}, nil
 	}
-	plan, err := runplan.Build(runplan.Inputs{
+	in := runplan.Inputs{
 		Mode: job.Kind, Request: job.Request, Load: job.Load, EnvSecrets: job.EnvSecrets, Auth: job.AuthSecrets,
-		AuthTest:     job.Request.AuthTest,
+		AuthTest: job.Request.AuthTest, AllowedHosts: job.Request.AllowedHosts, DatasetSecrets: job.DatasetSecrets,
 		BlockedCIDRs: w.cfg.BlockedCIDRs, MaxDebugBody: w.cfg.Limits.MaxDebugBodyBytes + 4096, // masked, then cut
 		DebugTimeout: w.cfg.DebugTimeout, MaxRunDuration: w.cfg.MaxRunDuration, UserAgent: w.cfg.UserAgent,
-	})
+	}
+	if d := job.Request.Debug; d != nil {
+		in.DryRun, in.Iterations = d.DryRun, d.Iterations
+	}
+	plan, err := runplan.Build(in)
 	if err != nil {
 		return fail(err.Error())
 	}
@@ -268,7 +295,11 @@ func (w *Worker) execute(ctx context.Context, job *service.RunJob) (service.RunO
 			w.logger.Warn("could not remove run dir", "dir", dir, "error", err)
 		}
 	}()
-	if err := w.prepareDir(dir, plan); err != nil {
+	script := ""
+	if s := job.Request.Request.HooksScript; s != nil {
+		script = *s
+	}
+	if err := w.prepareDir(dir, plan, script, job.DatasetRows); err != nil {
 		return fail(err.Error())
 	}
 
@@ -438,7 +469,10 @@ func (w *Worker) storeLogs(ctx context.Context, job *service.RunJob, lines []k6o
 // buildDebugResult assembles the engine's debug events, masking every
 // string before it leaves the worker and truncating bodies after masking.
 func buildDebugResult(events []k6out.DebugEvent, logs []k6out.ConsoleLine, red *redact.Redactor, maxBody int) *domain.DebugResult {
-	res := &domain.DebugResult{Checks: []domain.DebugCheck{}, Auth: []domain.DebugAuthStep{}, Logs: []string{}, Warnings: []string{}}
+	res := &domain.DebugResult{
+		Checks: []domain.DebugCheck{}, Auth: []domain.DebugAuthStep{}, Iterations: []domain.DebugIteration{},
+		Logs: []string{}, Warnings: []string{},
+	}
 	maskHeaders := func(h map[string][]string) map[string][]string {
 		out := make(map[string][]string, len(h))
 		for k, vs := range h {
@@ -457,7 +491,18 @@ func buildDebugResult(events []k6out.DebugEvent, logs []k6out.ConsoleLine, red *
 		}
 		return body, truncated
 	}
+	// Events carry the iteration they belong to (a dry run may have several).
+	byIter := map[int]*domain.DebugIteration{}
+	iter := func(n int) *domain.DebugIteration {
+		it, ok := byIter[n]
+		if !ok {
+			it = &domain.DebugIteration{Iteration: n, Checks: []domain.DebugCheck{}, Auth: []domain.DebugAuthStep{}, Warnings: []string{}}
+			byIter[n] = it
+		}
+		return it
+	}
 	for _, ev := range events {
+		it := iter(ev.Iteration)
 		switch ev.Type {
 		case "request":
 			var r domain.DebugRequest
@@ -465,7 +510,7 @@ func buildDebugResult(events []k6out.DebugEvent, logs []k6out.ConsoleLine, red *
 				r.URL = red.String(r.URL)
 				r.Headers = maskHeaders(r.Headers)
 				r.Body, r.BodyTruncated = cut(r.Body, r.BodyTruncated)
-				res.Request = &r
+				it.Request = &r
 			}
 		case "response":
 			var r domain.DebugResponse
@@ -473,31 +518,39 @@ func buildDebugResult(events []k6out.DebugEvent, logs []k6out.ConsoleLine, red *
 				r.Headers = maskHeaders(r.Headers)
 				r.Body, r.BodyTruncated = cut(r.Body, r.BodyTruncated)
 				r.Error = red.String(r.Error)
-				res.Response = &r
+				it.Response = &r
 			}
 		case "checks":
 			var c []domain.DebugCheck
 			if json.Unmarshal(ev.Data, &c) == nil {
-				res.Checks = c
+				it.Checks = c
 			}
 		case "auth":
 			var st domain.DebugAuthStep
 			if json.Unmarshal(ev.Data, &st) == nil {
 				st.URL = red.String(st.URL)
 				st.Message = red.String(st.Message)
-				res.Auth = append(res.Auth, st)
+				it.Auth = append(it.Auth, st)
 			}
 		case "warning":
 			var msg string
 			if json.Unmarshal(ev.Data, &msg) == nil {
-				res.Warnings = append(res.Warnings, red.String(msg))
+				it.Warnings = append(it.Warnings, red.String(msg))
 			}
 		case "error":
 			var msg string
 			if json.Unmarshal(ev.Data, &msg) == nil {
-				res.Error = red.String(msg)
+				it.Error = red.String(msg)
 			}
 		}
+	}
+	for _, n := range slices.Sorted(maps.Keys(byIter)) {
+		res.Iterations = append(res.Iterations, *byIter[n])
+	}
+	// The fields of the result itself describe the last iteration.
+	if n := len(res.Iterations); n > 0 {
+		last := res.Iterations[n-1]
+		res.Request, res.Response, res.Checks, res.Auth, res.Warnings, res.Error = last.Request, last.Response, last.Checks, last.Auth, last.Warnings, last.Error
 	}
 	for _, l := range logs {
 		if len(res.Logs) >= 200 {

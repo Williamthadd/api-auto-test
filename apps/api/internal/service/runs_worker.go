@@ -28,7 +28,14 @@ type RunJob struct {
 	Load        domain.RunLoadSnapshot
 	EnvSecrets  map[string]string
 	AuthSecrets map[string]string
+	// DatasetRows is dataset.json (an array of row objects) when the run uses a dataset.
+	DatasetRows []byte
+	// DatasetSecrets are the values of credential-like dataset columns, to be masked in output.
+	DatasetSecrets []string
 }
+
+// maxDatasetSecrets bounds how many dataset values are handed to the redactor.
+const maxDatasetSecrets = 20000
 
 func pick(all map[string]string, keys []string) map[string]string {
 	out := make(map[string]string, len(keys))
@@ -81,7 +88,47 @@ func (s *Service) ClaimRun(ctx context.Context, publicID, workerID string) (*Run
 			}
 		}
 	}
+	if ds := job.Request.Dataset; ds != nil {
+		if err := s.loadDataset(ctx, job, ds); err != nil {
+			return job, err
+		}
+	}
 	return job, nil
+}
+
+// loadDataset decrypts the run's dataset and prepares what the engine and the
+// redactor need. The rows end up in the isolated run directory, which is
+// removed when the run ends.
+func (s *Service) loadDataset(ctx context.Context, job *RunJob, ds *domain.DatasetSnapshot) error {
+	data, err := s.DatasetContent(ctx, job.WorkspaceID, ds.ID)
+	if err != nil {
+		return fmt.Errorf("dataset %q is no longer available: %w", ds.Name, err)
+	}
+	format, err := domain.DetectDatasetFormat("", "", data)
+	if err != nil {
+		return fmt.Errorf("dataset %q: %w", ds.Name, err)
+	}
+	rows, parsed, err := domain.DatasetRows(format, data)
+	if err != nil {
+		return fmt.Errorf("dataset %q: %w", ds.Name, err)
+	}
+	if job.DatasetRows, err = marshalRows(rows); err != nil {
+		return fmt.Errorf("encode dataset %q: %w", ds.Name, err)
+	}
+	seen := map[string]bool{}
+	for _, col := range domain.SensitiveColumns(parsed.Columns) {
+		for _, r := range rows {
+			v, ok := r[col]
+			if !ok || v == nil {
+				continue
+			}
+			if str := fmt.Sprint(v); str != "" && !seen[str] && len(seen) < maxDatasetSecrets {
+				seen[str] = true
+				job.DatasetSecrets = append(job.DatasetSecrets, str)
+			}
+		}
+	}
+	return nil
 }
 
 // HeartbeatRun records worker liveness and reports whether an abort was requested.
@@ -177,7 +224,7 @@ func toSummaryParams(runID uint64, s domain.RunSummary, raw json.RawMessage) (re
 		ErrorRate: dec(s.ErrorRate, 5), AvgRps: dec(s.AvgRPS, 2), MaxVus: s.MaxVUs,
 		DurAvgMs: dec(s.Duration.Avg, 3), DurP50Ms: dec(s.Duration.P50, 3), DurP90Ms: dec(s.Duration.P90, 3),
 		DurP95Ms: dec(s.Duration.P95, 3), DurP99Ms: dec(s.Duration.P99, 3), DurMaxMs: dec(s.Duration.Max, 3),
-		DataSentBytes: s.DataSent, DataRecvBytes: s.DataReceived,
+		DataSentBytes: s.DataSent, DataRecvBytes: s.DataReceived, ScriptErrors: s.ScriptErrors,
 		ThresholdsResult: th, Checks: checks, StatusCodes: codes, RawSummary: dbtypes.NullJSON(raw),
 	}, nil
 }
@@ -189,7 +236,7 @@ func fromSummaryRow(r repository.RunSummary) domain.RunSummary {
 	}
 	out := domain.RunSummary{
 		TotalRequests: r.TotalRequests, FailedRequests: r.FailedRequests, ErrorRate: f(r.ErrorRate), AvgRPS: f(r.AvgRps),
-		MaxVUs: r.MaxVus, DataSent: r.DataSentBytes, DataReceived: r.DataRecvBytes,
+		MaxVUs: r.MaxVus, DataSent: r.DataSentBytes, DataReceived: r.DataRecvBytes, ScriptErrors: r.ScriptErrors,
 		Duration:   domain.DurationStats{Avg: f(r.DurAvgMs), P50: f(r.DurP50Ms), P90: f(r.DurP90Ms), P95: f(r.DurP95Ms), P99: f(r.DurP99Ms), Max: f(r.DurMaxMs)},
 		Thresholds: []domain.ThresholdResult{}, Checks: []domain.CheckResult{}, StatusCodes: map[string]uint64{},
 	}

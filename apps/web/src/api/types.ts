@@ -268,6 +268,8 @@ export interface RunSummary {
   durationMs: DurationStats;
   dataSentBytes: number;
   dataReceivedBytes: number;
+  /** Errors thrown by the request's hooks script (the script_errors metric). */
+  scriptErrors: number;
   thresholds: ThresholdResult[];
   checks: CheckSummary[];
   statusCodes: Record<string, number>;
@@ -374,6 +376,17 @@ export interface DebugAuthStep {
   ttlSeconds?: number;
 }
 
+/** What one iteration of a debug run did (a dry run may have several). */
+export interface DebugIteration {
+  iteration: number;
+  request: DebugRequest | null;
+  response: DebugResponse | null;
+  checks: DebugCheck[];
+  auth: DebugAuthStep[];
+  warnings: string[];
+  error?: string;
+}
+
 export interface DebugResult {
   runId: string;
   status: RunStatus;
@@ -382,12 +395,58 @@ export interface DebugResult {
   response: DebugResponse | null;
   checks: DebugCheck[];
   auth: DebugAuthStep[];
+  /** One entry per iteration; the fields above describe the last one. */
+  iterations: DebugIteration[];
   logs: string[];
   warnings: string[];
   error?: string;
 }
 
-export interface SendInput {
+export type DatasetStrategy = 'sequential' | 'random' | 'per-vu' | 'unique-once';
+
+/** Dataset attachment of a run, Send or dry run. */
+export interface DatasetUse {
+  datasetId?: number;
+  datasetStrategy?: DatasetStrategy;
+  datasetOnExhausted?: 'stop' | 'wrap';
+}
+
+export interface SendInput extends DatasetUse {
   environmentId?: number | null;
   request?: RequestSpec;
+}
+
+export interface Dataset {
+  id: number;
+  name: string;
+  format: 'csv' | 'json';
+  rowCount: number;
+  columns: string[];
+  sizeBytes: number;
+  sha256: string;
+  createdAt: string;
+}
+
+export interface DatasetPreview {
+  columns: string[];
+  rows: Record<string, unknown>[];
+  totalRows: number;
+}
+
+export interface ScriptIssue {
+  line: number;
+  column: number;
+  message: string;
+}
+
+export interface ScriptValidation {
+  valid: boolean;
+  issues: ScriptIssue[];
+}
+
+export interface DryRunInput extends DatasetUse {
+  environmentId?: number | null;
+  request?: RequestSpec;
+  iterations: number;
+  send: boolean;
 }

@@ -24,6 +24,8 @@ type authStats struct {
 		DistinctTokensSeen int
 	}
 	Login struct {
+		LoginsByUser         map[string]int
+		ProtectedByUser      map[string]int
 		Logins               int
 		LoginFailures        int
 		ProtectedOK          int
@@ -63,6 +65,13 @@ func (e *env) delta(fn func()) authStats {
 	d.OAuth.ProtectedOK = after.OAuth.ProtectedOK - before.OAuth.ProtectedOK
 	d.OAuth.Protected401 = after.OAuth.Protected401 - before.OAuth.Protected401
 	d.OAuth.DistinctTokensSeen = after.OAuth.DistinctTokensSeen - before.OAuth.DistinctTokensSeen
+	d.Login.LoginsByUser, d.Login.ProtectedByUser = map[string]int{}, map[string]int{}
+	for u, n := range after.Login.LoginsByUser {
+		d.Login.LoginsByUser[u] = n - before.Login.LoginsByUser[u]
+	}
+	for u, n := range after.Login.ProtectedByUser {
+		d.Login.ProtectedByUser[u] = n - before.Login.ProtectedByUser[u]
+	}
 	d.Login.Logins = after.Login.Logins - before.Login.Logins
 	d.Login.LoginFailures = after.Login.LoginFailures - before.Login.LoginFailures
 	d.Login.ProtectedOK = after.Login.ProtectedOK - before.Login.ProtectedOK

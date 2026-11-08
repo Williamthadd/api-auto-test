@@ -280,3 +280,37 @@ func TestAuthStatsAndReset(t *testing.T) {
 		t.Errorf("reset did not clear auth stats: %s", body)
 	}
 }
+
+func TestPerUserAccountsAndCounters(t *testing.T) {
+	srv := newTestServer(t)
+	jsonHeader := map[string]string{"Content-Type": "application/json"}
+	for _, u := range []struct{ user, pass string }{{"alice", "alice-pw-1"}, {"bob", "bob-pw-2"}} {
+		_, body := call(t, srv, "POST", "/login", fmt.Sprintf(`{"username":%q,"password":%q}`, u.user, u.pass), jsonHeader)
+		tok := decode[struct{ Token string }](t, body).Token
+		if tok == "" {
+			t.Fatalf("%s could not log in: %s", u.user, body)
+		}
+		for range 2 {
+			_, who := call(t, srv, "GET", "/session/protected", "", map[string]string{"Authorization": "Bearer " + tok})
+			if !strings.Contains(who, `"user":"`+u.user+`"`) {
+				t.Errorf("session of %s reports %s", u.user, who)
+			}
+		}
+	}
+	// A password that belongs to another account is not accepted.
+	if res, _ := call(t, srv, "POST", "/login", `{"username":"alice","password":"bob-pw-2"}`, jsonHeader); res.StatusCode != 401 {
+		t.Errorf("cross-account password accepted: %d", res.StatusCode)
+	}
+	_, body := call(t, srv, "GET", "/_testbed/auth-stats", "", nil)
+	stats := decode[struct {
+		Login struct {
+			LoginsByUser    map[string]int
+			ProtectedByUser map[string]int
+			LoginFailures   int
+		}
+	}](t, body)
+	if stats.Login.LoginsByUser["alice"] != 1 || stats.Login.LoginsByUser["bob"] != 1 ||
+		stats.Login.ProtectedByUser["alice"] != 2 || stats.Login.ProtectedByUser["bob"] != 2 || stats.Login.LoginFailures != 1 {
+		t.Errorf("stats = %s", body)
+	}
+}

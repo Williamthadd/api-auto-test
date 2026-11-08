@@ -92,8 +92,9 @@ type env struct {
 }
 
 type options struct {
-	allowPrivate bool
-	workerCIDRs  []string
+	allowPrivate     bool
+	workerCIDRs      []string
+	requireAllowlist bool
 }
 
 // setup wires API + worker against fresh MySQL/Redis state.
@@ -138,7 +139,7 @@ func setup(t *testing.T, o options) *env {
 		t.Fatal(err)
 	}
 	svc := service.New(repository.NewStore(db), kr, limits, logger)
-	svc.EnableRuns(q, g, service.RunPolicy{DebugTimeout: 20 * time.Second})
+	svc.EnableRuns(q, g, service.RunPolicy{DebugTimeout: 20 * time.Second, RequireAllowlist: o.requireAllowlist})
 
 	cfg := config.Config{Env: config.EnvDevelopment, MaxRequestBodyBytes: 1 << 20, RateLimitRPS: 10_000, RateLimitBurst: 10_000}
 	srv := httptest.NewServer(httpapi.NewRouter(httpapi.Deps{Config: cfg, Logger: logger, Service: svc, Authenticator: headerAuth{}, Events: q}))

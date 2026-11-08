@@ -7,14 +7,33 @@ import { stripUserInfo } from './request.js';
 export const DEBUG_PREFIX = '__AAT_DEBUG__ ';
 
 let masker = null;
+let iteration = 0;
 
 /** Registers the run-time masker; everything emitted passes through it. */
 export function setMasker(m) {
   masker = m;
 }
 
+/** Tags every following event with the (0-based) iteration of a multi-iteration dry run. */
+export function setIteration(n) {
+  iteration = n;
+}
+
 export function emit(type, data) {
-  console.log(DEBUG_PREFIX + JSON.stringify({ type, data: masker ? masker.maskDeep(data) : data }));
+  console.log(DEBUG_PREFIX + JSON.stringify({ type, iteration, data: masker ? masker.maskDeep(data) : data }));
+}
+
+/** Emits a request that was resolved but not sent (dry run). */
+export function emitPrepared(p, maxBody) {
+  const text = typeof p.body === 'string' ? p.body : '';
+  const body = truncate(text, maxBody);
+  emit('request', {
+    method: p.method,
+    url: stripUserInfo(p.displayUrl || p.url),
+    headers: listHeaders(p.headers),
+    body: body.body,
+    bodyTruncated: body.truncated,
+  });
 }
 
 function truncate(s, max) {

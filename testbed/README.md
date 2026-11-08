@@ -28,6 +28,7 @@ cd testbed && go run . -addr :8090      # TESTBED_DEBUG=1 logs every request
 | `ANY /auth/apikey-query` | `?api_key=testbed-api-key` |
 | `GET /_testbed/requests?path=` | The last 5000 requests (method, path, query, status, Authorization, body ≤ 64 KiB) |
 | `POST /_testbed/reset` | Clears the request log and the items |
+| `POST /login` accounts | `testuser`, `alice`, `bob`, `carol` (each with its own password, for per-VU login tests) |
 | `ANY /auth/digest` | HTTP Digest (RFC 7616, MD5, `qop=auth`) for `testuser` / `testpass`; nonces are signed and expire after 5 minutes |
 | `POST /oauth/token` | OAuth2: `client_credentials`, `password` and `refresh_token` grants (refresh tokens rotate and work once). Client auth in the form body or HTTP Basic |
 | `ANY /oauth/protected` | Bearer access token from `/oauth/token`; `401` when unknown or expired |
@@ -48,7 +49,7 @@ These deterministic credentials are **test-only**. They protect nothing and must
 | Bearer token | `testbed-token` |
 | Basic auth | `testuser` / `testpass` |
 | API key | `testbed-api-key` |
-| Digest, password grant, login | `testuser` / `testpass` |
+| Digest, password grant, login | `testuser` / `testpass` (`alice`, `bob`, `carol` use `<name>-pw-<n>`, see `authz.go`) |
 | OAuth client (tokens live 1 h) | `testbed-client` / `testbed-client-secret` |
 | OAuth client with **3 s** tokens | `testbed-short` / `testbed-short-secret` |
 | OAuth client whose tokens live 2 s but claim 1 h (exercises the retry after a 401) | `testbed-lying` / `testbed-lying-secret` |

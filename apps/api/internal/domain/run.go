@@ -63,9 +63,40 @@ type RunRequestSnapshot struct {
 	Auth        *AuthSnapshot        `json:"auth"`
 	Environment *EnvironmentSnapshot `json:"environment"`
 	TargetHost  string               `json:"targetHost"`
+	// AllowedHosts, when set, are the only hosts the final request URL may have:
+	// the workspace's verified allowlist at the time the run was created.
+	AllowedHosts []string `json:"allowedHosts,omitempty"`
+	// Debug carries the options of a dry run or multi-iteration debug run.
+	Debug *DebugOptions `json:"debug,omitempty"`
+	// Dataset is the data file attached to the run (metadata only; the content is
+	// decrypted by the worker into the run directory and removed afterwards).
+	Dataset *DatasetSnapshot `json:"dataset,omitempty"`
 	// AuthTest marks a "Test auth" run: the engine only acquires the profile's
 	// credential and reports the exchange; Request is a placeholder.
 	AuthTest bool `json:"authTest,omitempty"`
+}
+
+// DebugOptions configure a debug run.
+type DebugOptions struct {
+	DryRun     bool `json:"dryRun"`
+	Iterations int  `json:"iterations"`
+}
+
+// DatasetSnapshot records which dataset a run used and how rows are chosen.
+type DatasetSnapshot struct {
+	ID          uint64   `json:"id"`
+	Name        string   `json:"name"`
+	Strategy    string   `json:"strategy"`    // sequential | random | per-vu | unique-once
+	OnExhausted string   `json:"onExhausted"` // stop | wrap (unique-once only)
+	Columns     []string `json:"columns"`
+	Rows        uint32   `json:"rows"`
+}
+
+// DatasetUse is the dataset attachment of a run, send or dry run.
+type DatasetUse struct {
+	DatasetID   *uint64 `json:"datasetId"`
+	Strategy    string  `json:"datasetStrategy"`
+	OnExhausted string  `json:"datasetOnExhausted"`
 }
 
 // RunLoadSnapshot is stored in runs.load_snapshot.
@@ -103,17 +134,19 @@ type CheckResult struct {
 
 // RunSummary is the end-of-test summary.
 type RunSummary struct {
-	TotalRequests  uint64            `json:"totalRequests"`
-	FailedRequests uint64            `json:"failedRequests"`
-	ErrorRate      float64           `json:"errorRate"`
-	AvgRPS         float64           `json:"avgRps"`
-	MaxVUs         uint32            `json:"maxVus"`
-	Duration       DurationStats     `json:"durationMs"`
-	DataSent       uint64            `json:"dataSentBytes"`
-	DataReceived   uint64            `json:"dataReceivedBytes"`
-	Thresholds     []ThresholdResult `json:"thresholds"`
-	Checks         []CheckResult     `json:"checks"`
-	StatusCodes    map[string]uint64 `json:"statusCodes"`
+	TotalRequests  uint64        `json:"totalRequests"`
+	FailedRequests uint64        `json:"failedRequests"`
+	ErrorRate      float64       `json:"errorRate"`
+	AvgRPS         float64       `json:"avgRps"`
+	MaxVUs         uint32        `json:"maxVus"`
+	Duration       DurationStats `json:"durationMs"`
+	DataSent       uint64        `json:"dataSentBytes"`
+	// ScriptErrors counts errors thrown by the user's hooks (the script_errors metric).
+	ScriptErrors uint64            `json:"scriptErrors"`
+	DataReceived uint64            `json:"dataReceivedBytes"`
+	Thresholds   []ThresholdResult `json:"thresholds"`
+	Checks       []CheckResult     `json:"checks"`
+	StatusCodes  map[string]uint64 `json:"statusCodes"`
 }
 
 // MetricSample aggregates one second of a run.
@@ -171,6 +204,7 @@ type StartRunInput struct {
 	EnvironmentID *uint64          `json:"environmentId"`
 	LoadProfileID *uint64          `json:"loadProfileId"`
 	Load          *LoadProfileSpec `json:"load"`
+	DatasetUse
 }
 
 // SendInput performs a debug send. Request, when set, overrides the saved
@@ -179,6 +213,7 @@ type StartRunInput struct {
 type SendInput struct {
 	EnvironmentID *uint64      `json:"environmentId"`
 	Request       *RequestSpec `json:"request"`
+	DatasetUse
 }
 
 // DebugRequest is the request as actually sent (secrets masked).
@@ -223,6 +258,30 @@ type DebugAuthStep struct {
 	TTLSeconds   int     `json:"ttlSeconds,omitempty"`
 }
 
+// DebugIteration is what one iteration of a debug run did.
+type DebugIteration struct {
+	Iteration int             `json:"iteration"`
+	Request   *DebugRequest   `json:"request"`
+	Response  *DebugResponse  `json:"response"`
+	Checks    []DebugCheck    `json:"checks"`
+	Auth      []DebugAuthStep `json:"auth"`
+	Warnings  []string        `json:"warnings"`
+	Error     string          `json:"error,omitempty"`
+}
+
+// DryRunInput resolves a request through the engine, with the user's hooks,
+// for a few iterations. With Send false nothing is sent to the target.
+type DryRunInput struct {
+	EnvironmentID *uint64      `json:"environmentId"`
+	Request       *RequestSpec `json:"request"` // unsaved editor state, including its script
+	Iterations    int          `json:"iterations"`
+	Send          bool         `json:"send"`
+	DatasetUse
+}
+
+// MaxDryRunIterations bounds a dry run.
+const MaxDryRunIterations = 10
+
 // DebugResult is returned by a debug send.
 type DebugResult struct {
 	RunID      string          `json:"runId"`
@@ -232,9 +291,12 @@ type DebugResult struct {
 	Response   *DebugResponse  `json:"response"`
 	Checks     []DebugCheck    `json:"checks"`
 	Auth       []DebugAuthStep `json:"auth"`
-	Logs       []string        `json:"logs"`
-	Warnings   []string        `json:"warnings"`
-	Error      string          `json:"error,omitempty"`
+	// Iterations has one entry per iteration of a multi-iteration run or dry
+	// run; the fields above describe the last one.
+	Iterations []DebugIteration `json:"iterations"`
+	Logs       []string         `json:"logs"`
+	Warnings   []string         `json:"warnings"`
+	Error      string           `json:"error,omitempty"`
 }
 
 // RunEvent is published on a run's live stream.

@@ -19,8 +19,10 @@ type ConsoleLine struct {
 // DebugEvent is a structured line emitted by the engine in debug mode
 // (console.log(DebugPrefix + JSON)).
 type DebugEvent struct {
-	Type string          `json:"type"`
-	Data json.RawMessage `json:"data"`
+	Type string `json:"type"`
+	// Iteration is the 0-based iteration of a multi-iteration debug run.
+	Iteration int             `json:"iteration"`
+	Data      json.RawMessage `json:"data"`
 }
 
 // maxLineBytes bounds a single console line (longer lines are truncated by

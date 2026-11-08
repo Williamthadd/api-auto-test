@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useParams } from 'react-router';
 import {
   fetchAuthProfiles,
+  fetchDatasets,
   fetchEnvironments,
   fetchLoadProfiles,
   fetchMe,
@@ -44,6 +45,10 @@ export function useEnvironments(ws: number) {
 
 export function useAuthProfiles(ws: number) {
   return useQuery({ queryKey: qk.authProfiles(ws), queryFn: () => fetchAuthProfiles(ws) });
+}
+
+export function useDatasets(ws: number) {
+  return useQuery({ queryKey: qk.datasets(ws), queryFn: () => fetchDatasets(ws) });
 }
 
 export function useLoadProfiles(ws: number) {

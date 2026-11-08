@@ -45,5 +45,8 @@ LIMIT ?;
 -- Locks the quota row so concurrent run starts in one workspace serialize.
 SELECT * FROM workspace_quotas WHERE workspace_id = ? FOR UPDATE;
 
+-- name: ListVerifiedAllowlistHosts :many
+SELECT host FROM target_allowlist WHERE workspace_id = ? AND verified_at IS NOT NULL ORDER BY host;
+
 -- name: GetVerifiedAllowlistEntry :one
 SELECT * FROM target_allowlist WHERE workspace_id = ? AND host = ? AND verified_at IS NOT NULL;

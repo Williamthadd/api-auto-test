@@ -39,6 +39,7 @@ function run(id: string, over: Partial<Run> = {}): Run {
       durationMs: { avg: 2, p50: 2, p90: 3, p95: 4.5, p99: 8, max: 20 },
       dataSentBytes: 1,
       dataReceivedBytes: 2,
+      scriptErrors: 0,
       thresholds: [],
       checks: [],
       statusCodes: {},

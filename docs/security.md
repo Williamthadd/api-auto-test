@@ -85,11 +85,23 @@ secret manager, not in git.
 | A run whose credentials are wrong fails at setup with the reason instead of sending thousands of unauthenticated requests | `TestLoginFlowVariants` |
 | Test auth is an editor action, uses the guard and allowlist, and is audited (`auth_profile.test`) | `service.TestAuthProfile` |
 
+## Implemented (phase 5)
+
+| Control | Where |
+| --- | --- |
+| **Hooks are parsed, not run, before anything is queued.** Syntax errors come back with line and column. The API checks the script when a run, Send or dry run is created, and the worker checks it again before writing `hooks.js` | `internal/scriptcheck`, `service.buildRequestSnapshot`, `worker.prepareDir` |
+| **Import policy:** only k6 built-in modules. Remote imports (k6 would fetch and run them outside the target guard), file-system and process modules, `require()` and dynamic `import()` are refused. Verified that k6's `--blacklist-ip` does not cover the module loader | `scriptcheck.AllowedModules`, `TestScriptSandbox`, `TestValidateAndRefuseScripts` |
+| **Run-time sandbox:** `open()` and `require()` are removed from user code by the engine's first module (`sandbox.js`); the engine keeps the real `open()` for its own reads | `k6/engine/sandbox.js` (verified against k6 v1.8.2) |
+| **Hooks cannot move load to another host.** With a required allowlist, the engine refuses a final URL whose host is not verified for the workspace | `runplan` (`allowedHosts`), `hostOf`, `TestHookCannotLeaveTheAllowlist` |
+| Dataset content is encrypted at rest; runs store its metadata only; rows reach the run directory (removed afterwards) at claim time | `service.loadDataset`, `TestDatasetDrivenPerVULogin` |
+| Credential-like dataset columns are masked in all output, like secrets | `domain.SensitiveColumns`, `runplan.Build` (`DatasetSecrets`) |
+| `script_errors` counts hook failures without leaking the stack or the data: messages carry the line only | `scripting.js`, `TestScriptErrors` |
+| Dry runs do not contact the target unless asked; without it no credential is applied | `DryRun`, `TestDryRun` |
+
 ## Planned, by phase
 
 | Requirement | Phase |
 | --- | --- |
-| `k6 inspect` validation of user hooks; `script_errors` metric | 5 |
 | Allowlist DNS-TXT / HTTP-file verification (manual admin verification works now) | 8 |
 | CPU/memory limits for k6 (container runner); shared (Redis) rate limiter for multi-instance APIs | 8 |
 | Docker/K8s runner: no host mounts, CPU/memory limits, egress restricted to target | 8 |

@@ -77,3 +77,34 @@ export function withUserInfo(url, user, pass) {
 export function stripUserInfo(url) {
   return typeof url === 'string' ? url.replace(/^([a-z][a-z0-9+.-]*:\/\/)[^/?#@]*@/i, '$1') : url;
 }
+
+/**
+ * Sets query parameters from an object, replacing existing parameters of the
+ * same name (all occurrences) and appending new ones. Values are stringified.
+ */
+export function setQuery(url, params) {
+  const keys = Object.keys(params || {});
+  if (keys.length === 0) return url;
+  const hash = url.indexOf('#');
+  const frag = hash >= 0 ? url.slice(hash) : '';
+  const noHash = hash >= 0 ? url.slice(0, hash) : url;
+  const q = noHash.indexOf('?');
+  const base = q >= 0 ? noHash.slice(0, q) : noHash;
+  const kept =
+    q >= 0
+      ? noHash
+          .slice(q + 1)
+          .split('&')
+          .filter(Boolean)
+      : [];
+  const names = new Set(keys.map(encodeURIComponent));
+  const remaining = kept.filter((pair) => !names.has(pair.split('=')[0]));
+  for (const k of keys) remaining.push(`${encodeURIComponent(k)}=${encodeURIComponent(String(params[k]))}`);
+  return `${base}?${remaining.join('&')}${frag}`;
+}
+
+/** Lower-cased hostname of an http(s)/ws(s) URL ("" when there is none). */
+export function hostOf(url) {
+  const m = /^[a-z][a-z0-9+.-]*:\/\/(?:[^/?#@]*@)?(\[[^\]]+\]|[^/?#:]*)/i.exec(url);
+  return m ? m[1].toLowerCase().replace(/\.$/, '') : '';
+}

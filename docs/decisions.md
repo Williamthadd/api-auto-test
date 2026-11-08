@@ -424,3 +424,61 @@ known secret for the redactor. The 401 challenge hop is not counted as a failed 
 **D70. Testbed counters, not the request log, for auth assertions.** The request log is a bounded
 ring that heavy runs overflow; `/_testbed/auth-stats` counts token requests per grant, logins and
 protected-resource outcomes without a bound, and the e2e tests assert on deltas of those counters.
+
+## Phase 5 — variables, datasets, custom scripts
+
+**D71. Scripts are validated by a parser, not by `k6 inspect`.** The spec asks for `k6 inspect` "or
+equivalent". `k6 inspect` loads the module, which runs its top-level code, so a script could do
+work (or hang) during validation. The API instead parses the script with esbuild's JavaScript
+parser (`internal/scriptcheck`): syntax errors come back with line and column, and every import
+and `require`/`import()` call is recorded by a resolve plugin that marks it external (nothing is
+resolved, fetched or run). This runs before queueing, and the worker repeats it before writing
+`hooks.js`.
+
+**D72. The import policy.** Hooks may import only k6 built-in modules (`k6`, `k6/http`,
+`k6/crypto`, …; the list is `scriptcheck.AllowedModules`). A remote import would make k6 download
+and run code at start-up through its module loader, which `--blacklist-ip` does not cover (verified:
+the loader ignores the flag). File-system and process modules are excluded for the same reason
+(`k6/experimental/fs`, `k6/browser`, extensions). `require()` and dynamic `import()` are refused.
+
+**D73. The engine sandbox removes `open()` and `require()` from user code.** k6 gives every script
+`open()` (reads any file the worker user can read) and `require()` (loads modules, including remote
+ones, outside the guard). The engine's `sandbox.js` is the first module `main.js` imports: it keeps the
+real `open()` for the engine's own reads (`readFile`) and replaces both globals with functions that
+throw. Verified against k6 v1.8.2: direct and `globalThis` calls are blocked; the static import
+policy above covers what the parser can see. Both are tested end to end (`TestScriptSandbox`).
+
+**D74. A hook may not move the load to an unverified host.** When the workspace requires an
+allowlist, the run snapshot records the verified hosts and the engine refuses a final URL whose host
+is not on that list (a hook returning `url:` for another host, for example). The check is in the
+engine so it applies per iteration.
+
+**D75. Script errors do not fail the run; they are counted.** An exception in a hook ends that
+iteration with a located message (`hooks.js:line:col`, computed from the stack), increments the
+`script_errors` metric and is logged. Thresholds can use `script_errors`, so a run can still be made
+to fail. Debug sends report the error and send nothing for that iteration.
+
+**D76. Datasets.** CSV or JSON files are encrypted at rest like secrets. The run takes a snapshot of
+the dataset's id, name, columns and row count (never its rows); the worker decrypts the rows at
+claim time and writes `dataset.json` into the run directory, which is removed afterwards. Values in
+credential-like columns (`password`, `token`, `secret`, `api_key`, `session`, `auth`, …) are masked
+in all output, using the same redactor as secrets. Strategies: `sequential` (iteration number,
+wrapping), `random`, `per-vu` (VU number: a stable row per user), `unique-once` (each row once; then
+`stop` or `wrap`). Engine helper `pickIndex` is tested in Node; the strategies are tested end to end.
+
+**D77. Dry runs.** A dry run resolves the request with its hooks for 1–10 iterations (the draft is
+used, like Send). Without "also send" the engine does not send, does not apply authentication, and
+reports each iteration's resolved request, checks and warnings. Dry runs do not count against
+quotas. With "also send" each iteration is a debug send.
+
+**D78. The script editor is Monaco, loaded on demand.** Monaco ships with its language workers
+bundled by Vite (no CDN). Until it arrives, or if it cannot load, a text area with the same contract
+is used. `ctx` and `res` types are registered for completion and hover; the checks above appear as
+markers and a list with line numbers. The script is checked 600 ms after typing stops.
+
+**D79. A script in a folder applies to its requests** unless the request has its own. The Scripts
+tab shows the inherited folder's script and says so. The API applies the same rule as for auth
+(nearest ancestor with a script).
+
+**D80. `ctx.sequence`** is the iteration number across the whole test (all VUs), next to `ctx.iter`
+(per VU), so a script can number its items uniquely.

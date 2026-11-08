@@ -64,6 +64,7 @@ const finished: Run = {
     durationMs: { avg: 1, p50: 1, p90: 2, p95: 2.5, p99: 4, max: 9 },
     dataSentBytes: 1024,
     dataReceivedBytes: 2048,
+    scriptErrors: 0,
     thresholds: [{ metric: 'http_req_duration', expression: 'p(95)<500', ok: true }],
     checks: [{ name: 'status is 2xx', passes: 5000, fails: 0 }],
     statusCodes: { '200': 5000 },

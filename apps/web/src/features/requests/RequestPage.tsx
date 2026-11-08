@@ -94,6 +94,13 @@ function RequestWorkspace({ stored, mode }: { stored: StoredRequest; mode: 'edit
     return { from, profile: profiles.find((p) => p.id === from?.authProfileId) };
   }, [treeData, stored.collectionId, profiles]);
 
+  // The nearest folder with a script: what runs when this request has none.
+  const scriptFolder = useMemo(() => {
+    if (!treeData) return null;
+    const path = folderPath(buildTree(treeData), stored.collectionId).reverse();
+    return path.find((c) => c.hooksScript !== null && c.hooksScript.trim() !== '') ?? null;
+  }, [treeData, stored.collectionId]);
+
   const save = useMutation({
     mutationFn: () => updateRequest(ws, stored.id, cleanSpec(spec)),
     onSuccess: (r) => {
@@ -391,6 +398,7 @@ function RequestWorkspace({ stored, mode }: { stored: StoredRequest; mode: 'edit
                   requestId={stored.id}
                   environmentId={environmentId}
                   spec={spec}
+                  inheritedFrom={scriptFolder}
                   onChange={(hooksScript) => {
                     update({ hooksScript });
                   }}

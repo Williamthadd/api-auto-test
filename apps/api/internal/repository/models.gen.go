@@ -1112,6 +1112,7 @@ type RunSummary struct {
 	Checks           dbtypes.NullJSON
 	StatusCodes      dbtypes.NullJSON
 	RawSummary       dbtypes.NullJSON
+	ScriptErrors     uint64
 }
 
 type Secret struct {

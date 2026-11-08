@@ -13,7 +13,8 @@ import {
   useSelectedEnvironment,
   useWorkspaceId,
 } from '../workspace/hooks';
-import { DatasetPicker, type DatasetChoice } from './DatasetPicker';
+import { DatasetPicker } from './DatasetPicker';
+import { datasetUse, type DatasetChoice } from './datasetChoice';
 import {
   EXECUTORS,
   PRESETS,
@@ -239,7 +240,7 @@ export function LoadTestPanel({
         requestId,
         environmentId,
         load: toProfileSpec(draft),
-        ...(dataset ? { datasetId: dataset.datasetId, datasetStrategy: dataset.strategy } : {}),
+        ...datasetUse(dataset),
       }),
     onSuccess: (run) => {
       void qc.invalidateQueries({ queryKey: qk.runs(ws) });

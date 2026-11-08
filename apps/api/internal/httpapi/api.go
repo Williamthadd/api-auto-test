@@ -85,6 +85,9 @@ func (h *api) registerRoutes(v1 *gin.RouterGroup) {
 	ws.DELETE("/requests/:id", h.handle(h.deleteRequest))
 	ws.POST("/requests/:id/move", h.handle(h.moveRequest))
 	ws.POST("/requests/:id/send", h.handle(h.sendRequest))
+	ws.POST("/requests/:id/script/validate", h.handle(h.validateScript))
+	ws.POST("/script/validate", h.handle(h.validateScript))
+	ws.POST("/requests/:id/script/dry-run", h.handle(h.dryRunScript))
 	ws.POST("/requests/:id/duplicate", h.handle(h.duplicateRequest))
 
 	ws.GET("/environments", h.handle(h.listEnvironments))

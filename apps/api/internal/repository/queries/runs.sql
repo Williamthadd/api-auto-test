@@ -66,9 +66,9 @@ SELECT * FROM run_metrics WHERE run_id = ? ORDER BY t_offset_s;
 
 -- name: UpsertRunSummary :exec
 REPLACE INTO run_summaries (run_id, total_requests, failed_requests, error_rate, avg_rps, max_vus,
-  dur_avg_ms, dur_p50_ms, dur_p90_ms, dur_p95_ms, dur_p99_ms, dur_max_ms, data_sent_bytes, data_recv_bytes,
+  dur_avg_ms, dur_p50_ms, dur_p90_ms, dur_p95_ms, dur_p99_ms, dur_max_ms, data_sent_bytes, data_recv_bytes, script_errors,
   thresholds_result, checks, status_codes, raw_summary)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
 
 -- name: GetRunSummary :one
 SELECT * FROM run_summaries WHERE run_id = ?;

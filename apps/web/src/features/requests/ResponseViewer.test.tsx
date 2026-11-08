@@ -29,6 +29,7 @@ function result(over: Partial<DebugResult> = {}): DebugResult {
     },
     checks: [{ name: 'status is 2xx', passed: true }],
     auth: [],
+    iterations: [],
     logs: [],
     warnings: [],
     ...over,

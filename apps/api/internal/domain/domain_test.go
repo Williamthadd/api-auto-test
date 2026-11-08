@@ -559,3 +559,46 @@ func TestQuotaValidate(t *testing.T) {
 }
 
 func ptr[T any](v T) *T { return &v }
+
+func TestDatasetRowsAndSensitiveColumns(t *testing.T) {
+	rows, p, err := DatasetRows(DatasetCSV, []byte("\xEF\xBB\xBFusername,password,city\nalice,pw1,Paris\nbob,pw2,Rome\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 2 || p.Rows != 2 || rows[0]["username"] != "alice" || rows[1]["city"] != "Rome" {
+		t.Errorf("csv rows = %v (%+v)", rows, p)
+	}
+	jrows, jp, err := DatasetRows(DatasetJSON, []byte(`[{"id":1,"token":"t1"},{"id":2,"token":"t2"}]`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(jrows) != 2 || jp.Columns[0] != "id" {
+		t.Errorf("json rows = %v (%+v)", jrows, jp)
+	}
+	if _, _, err := DatasetRows("xml", []byte("x")); err == nil {
+		t.Error("an unknown format must be rejected")
+	}
+
+	// Mirrors the engine's secretColumns (k6/engine/dataset.js): the same names must match.
+	tests := []struct {
+		columns []string
+		want    []string
+	}{
+		{[]string{"id", "username", "password", "API_KEY", "sessionId", "token", "city", "client_secret", "Authorization"},
+			[]string{"password", "API_KEY", "sessionId", "token", "client_secret", "Authorization"}},
+		{[]string{"id", "name"}, nil},
+		{nil, nil},
+	}
+	for _, tt := range tests {
+		got := SensitiveColumns(tt.columns)
+		if len(got) != len(tt.want) {
+			t.Errorf("SensitiveColumns(%v) = %v, want %v", tt.columns, got, tt.want)
+			continue
+		}
+		for i := range got {
+			if got[i] != tt.want[i] {
+				t.Errorf("SensitiveColumns(%v) = %v, want %v", tt.columns, got, tt.want)
+			}
+		}
+	}
+}

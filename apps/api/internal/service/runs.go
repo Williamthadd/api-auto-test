@@ -15,6 +15,7 @@ import (
 	"github.com/williamthadd/api-auto-test/apps/api/internal/guard"
 	"github.com/williamthadd/api-auto-test/apps/api/internal/repository"
 	"github.com/williamthadd/api-auto-test/apps/api/internal/runplan"
+	"github.com/williamthadd/api-auto-test/apps/api/internal/scriptcheck"
 )
 
 // RunQueue is what run management needs from the job queue.
@@ -91,7 +92,7 @@ func effectiveAuthProfile(ctx context.Context, q *repository.Queries, wsID uint6
 
 // buildRequestSnapshot loads and checks everything a run of requestID needs.
 // override replaces the saved definition (debug sends of unsaved edits).
-func (s *Service) buildRequestSnapshot(ctx context.Context, a domain.Actor, requestID uint64, override *domain.RequestSpec, envID *uint64) (domain.RunRequestSnapshot, error) {
+func (s *Service) buildRequestSnapshot(ctx context.Context, a domain.Actor, requestID uint64, override *domain.RequestSpec, envID *uint64, use domain.DatasetUse) (domain.RunRequestSnapshot, error) {
 	q := s.store.Queries
 	row, err := q.GetRequest(ctx, repository.GetRequestParams{ID: requestID, WorkspaceID: a.WorkspaceID})
 	if err != nil {
@@ -117,7 +118,26 @@ func (s *Service) buildRequestSnapshot(ctx context.Context, a domain.Actor, requ
 	if spec.Protocol != domain.ProtocolREST {
 		return domain.RunRequestSnapshot{}, domain.Invalid("protocol", "%s requests cannot be run yet (GraphQL arrives in phase 6, WebSocket in phase 7)", spec.Protocol)
 	}
+	// The script a run executes is the request's own or the nearest folder's. It is
+	// stored in the snapshot (so history stays reproducible) and checked before
+	// anything is queued: syntax errors come back with line numbers, and imports
+	// outside k6's built-in modules are refused.
+	script, err := effectiveHooksScript(ctx, q, a.WorkspaceID, spec, row.CollectionID)
+	if err != nil {
+		return domain.RunRequestSnapshot{}, err
+	}
+	spec.HooksScript = script
+	if script != nil {
+		if issues := scriptcheck.Check(*script); len(issues) > 0 {
+			return domain.RunRequestSnapshot{}, scriptError(issues)
+		}
+	}
 	snap := domain.RunRequestSnapshot{RequestID: &requestID, Request: spec}
+
+	snap.Dataset, err = s.datasetSnapshot(ctx, a, use)
+	if err != nil {
+		return domain.RunRequestSnapshot{}, err
+	}
 
 	envSnap, vars, err := s.environmentSnapshot(ctx, a, envID)
 	if err != nil {
@@ -156,6 +176,9 @@ func (s *Service) buildRequestSnapshot(ctx context.Context, a domain.Actor, requ
 		return domain.RunRequestSnapshot{}, err
 	}
 	snap.TargetHost = host
+	if snap.AllowedHosts, err = s.allowedHosts(ctx, q, a.WorkspaceID); err != nil {
+		return domain.RunRequestSnapshot{}, err
+	}
 	return snap, nil
 }
 
@@ -291,11 +314,16 @@ func (s *Service) insertRun(ctx context.Context, q *repository.Queries, a domain
 	if err != nil {
 		return fmt.Errorf("encode load snapshot: %w", err)
 	}
-	if err := q.CreateRun(ctx, repository.CreateRunParams{
+	params := repository.CreateRunParams{
 		PublicID: id, Kind: repository.RunsKind(kind), WorkspaceID: a.WorkspaceID, CreatedBy: a.UserID,
 		RequestID: repository.NullID(req.RequestID), EnvironmentID: repository.NullID(envID),
 		LoadProfileID: repository.NullID(load.LoadProfileID), RequestSnapshot: reqJSON, LoadSnapshot: loadJSON, TargetHost: req.TargetHost,
-	}); err != nil {
+	}
+	if ds := req.Dataset; ds != nil {
+		params.DatasetID = repository.NullID(&ds.ID)
+		params.DatasetStrategy = repository.NullRunsDatasetStrategy{RunsDatasetStrategy: repository.RunsDatasetStrategy(ds.Strategy), Valid: true}
+	}
+	if err := q.CreateRun(ctx, params); err != nil {
 		return fmt.Errorf("create run: %w", err)
 	}
 	return nil
@@ -313,7 +341,7 @@ func (s *Service) StartRun(ctx context.Context, a domain.Actor, in domain.StartR
 	if err != nil {
 		return domain.Run{}, err
 	}
-	req, err := s.buildRequestSnapshot(ctx, a, in.RequestID, nil, in.EnvironmentID)
+	req, err := s.buildRequestSnapshot(ctx, a, in.RequestID, nil, in.EnvironmentID, in.DatasetUse)
 	if err != nil {
 		return domain.Run{}, err
 	}
@@ -350,7 +378,7 @@ func (s *Service) SendRequest(ctx context.Context, a domain.Actor, requestID uin
 	if err := a.Require(domain.RoleEditor); err != nil {
 		return domain.DebugResult{}, err
 	}
-	req, err := s.buildRequestSnapshot(ctx, a, requestID, in.Request, in.EnvironmentID)
+	req, err := s.buildRequestSnapshot(ctx, a, requestID, in.Request, in.EnvironmentID, in.DatasetUse)
 	if err != nil {
 		return domain.DebugResult{}, err
 	}

@@ -89,3 +89,26 @@ test('withUserInfo and stripUserInfo are inverses for display', () => {
   const url = 'http://h:1/p?q=1';
   assert.equal(stripUserInfo(withUserInfo(url, 'a b', 'c@d')), url);
 });
+
+import { hostOf, setQuery } from '../request.js';
+
+test('setQuery replaces existing parameters and appends new ones', () => {
+  assert.equal(setQuery('http://h/p?a=1&b=2&a=3', { a: 9, c: 'x y' }), 'http://h/p?b=2&a=9&c=x%20y');
+  assert.equal(setQuery('http://h/p', { page: 2 }), 'http://h/p?page=2');
+  assert.equal(setQuery('http://h/p?x=1#frag', { y: 2 }), 'http://h/p?x=1&y=2#frag');
+  assert.equal(setQuery('http://h/p?x=1', {}), 'http://h/p?x=1');
+  assert.equal(setQuery('http://h/p?x=1', undefined), 'http://h/p?x=1');
+});
+
+test('setQuery escapes names and values', () => {
+  assert.equal(setQuery('http://h/', { 'a b': 'c&d=e' }), 'http://h/?a%20b=c%26d%3De');
+});
+
+test('hostOf extracts the lowercase host without port, userinfo or trailing dot', () => {
+  assert.equal(hostOf('http://Example.COM:8080/a?b#c'), 'example.com');
+  assert.equal(hostOf('https://user:pw@host.test/x'), 'host.test');
+  assert.equal(hostOf('ws://[::1]:9/s'), '[::1]');
+  assert.equal(hostOf('http://example.com./'), 'example.com');
+  assert.equal(hostOf('not a url'), '');
+  assert.equal(hostOf('//no-scheme.test/'), '');
+});

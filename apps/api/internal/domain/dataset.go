@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -119,6 +120,43 @@ func ParseDataset(format DatasetFormat, data []byte) (ParsedDataset, error) {
 		return ParsedDataset{}, Invalid("file", "contains no data rows")
 	}
 	return p, nil
+}
+
+// DatasetRows returns every row of a dataset as objects (CSV values are
+// strings; JSON values keep their types) together with its description.
+func DatasetRows(format DatasetFormat, data []byte) ([]map[string]any, ParsedDataset, error) {
+	data = bytes.TrimPrefix(data, utf8BOM)
+	var (
+		rows []map[string]any
+		p    ParsedDataset
+		err  error
+	)
+	switch format {
+	case DatasetCSV:
+		p, err = parseCSV(data, -1, &rows)
+	case DatasetJSON:
+		p, err = parseJSON(data, -1, &rows)
+	default:
+		return nil, ParsedDataset{}, Invalid("format", "must be csv or json")
+	}
+	if err != nil {
+		return nil, ParsedDataset{}, err
+	}
+	return rows, p, nil
+}
+
+// secretColumn mirrors the engine's rule (k6/engine/dataset.js secretColumns).
+var secretColumn = regexp.MustCompile(`(?i)passw|secret|token|api[_-]?key|credential|auth|session`)
+
+// SensitiveColumns returns the columns whose values are treated as secrets in output.
+func SensitiveColumns(columns []string) []string {
+	var out []string
+	for _, c := range columns {
+		if secretColumn.MatchString(c) {
+			out = append(out, c)
+		}
+	}
+	return out
 }
 
 // PreviewDataset returns up to limit rows. CSV values are strings; JSON
