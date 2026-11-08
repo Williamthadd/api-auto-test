@@ -53,6 +53,16 @@ export const AUTH_TYPES: AuthTypeInfo[] = [
   { type: 'cookie_session', label: 'Cookie session', secrets: null },
 ];
 
+/** Types whose credential is acquired at run time (a token request or a login), so Test auth applies. */
+export function isAcquiredType(t: AuthType): boolean {
+  return (
+    t === 'oauth2_client_credentials' ||
+    t === 'oauth2_password' ||
+    t === 'login_flow' ||
+    t === 'cookie_session'
+  );
+}
+
 export function authTypeLabel(t: AuthType): string {
   return AUTH_TYPES.find((a) => a.type === t)?.label ?? t;
 }

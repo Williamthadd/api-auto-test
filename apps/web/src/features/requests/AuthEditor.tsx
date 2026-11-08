@@ -1,7 +1,9 @@
 import { useId } from 'react';
 import type { AuthMode, AuthProfile, Collection, RequestSpec } from '../../api/types';
 import { Alert, Badge, Button, Field, Select } from '../../components/ui';
+import { AuthTest } from '../auth-profiles/AuthTest';
 import { authTypeLabel } from '../auth-profiles/authTypes';
+import { useWorkspaceId } from '../workspace/hooks';
 
 export interface InheritedAuth {
   /** The folder that sets the inherited profile, or null when none does. */
@@ -22,8 +24,6 @@ export function AuthEditor({
   inherited,
   readOnly,
   onManageProfiles,
-  onTestAuth,
-  testingAuth,
 }: {
   spec: RequestSpec;
   onChange: (patch: Partial<RequestSpec>) => void;
@@ -31,9 +31,8 @@ export function AuthEditor({
   inherited: InheritedAuth;
   readOnly: boolean;
   onManageProfiles: () => void;
-  onTestAuth?: (() => void) | undefined;
-  testingAuth?: boolean;
 }) {
+  const ws = useWorkspaceId();
   const group = useId();
   const selected = profiles.find((p) => p.id === spec.authProfileId);
   const effective =
@@ -123,12 +122,8 @@ export function AuthEditor({
 
       <div className="flex flex-wrap gap-2">
         <Button onClick={onManageProfiles}>Manage auth profiles</Button>
-        {onTestAuth && (
-          <Button onClick={onTestAuth} disabled={testingAuth === true || !effective}>
-            {testingAuth ? 'Testing…' : 'Test auth'}
-          </Button>
-        )}
       </div>
+      {effective && <AuthTest key={effective.id} workspaceId={ws} profile={effective} />}
     </div>
   );
 }

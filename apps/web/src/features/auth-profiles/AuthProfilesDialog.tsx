@@ -27,6 +27,8 @@ import {
   type AuthDraft,
   type SecretRow,
 } from './authProfileDraft';
+import { deepEqual } from '../../lib/deepEqual';
+import { AuthTest } from './AuthTest';
 import { AUTH_TYPES, authTypeInfo, authTypeLabel } from './authTypes';
 
 const noVars: ReadonlySet<string> = new Set();
@@ -370,6 +372,17 @@ function ProfileForm({
       )}
       {save.error && <ErrorAlert error={save.error} />}
       {remove.error && <ErrorAlert error={remove.error} />}
+
+      {profile && (
+        <AuthTest
+          key={profile.id}
+          workspaceId={workspaceId}
+          profile={profile}
+          {...(deepEqual(draft, draftFromProfile(profile))
+            ? {}
+            : { disabledReason: 'Save your changes first: the test uses the saved profile.' })}
+        />
+      )}
 
       {!readOnly && (
         <div className="flex flex-wrap justify-between gap-2">

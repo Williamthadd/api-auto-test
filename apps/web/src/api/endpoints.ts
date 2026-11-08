@@ -225,6 +225,17 @@ export async function updateAuthProfile(
   );
 }
 
+/** Makes the worker acquire the profile's credential once; the result has every secret masked. */
+export async function testAuthProfile(
+  workspaceId: number,
+  id: number,
+  environmentId: number | null,
+): Promise<DebugResult> {
+  return parseDebugResult(
+    await call(`${ws(workspaceId)}/auth-profiles/${String(id)}/test`, 'POST', { environmentId }),
+  );
+}
+
 export async function deleteAuthProfile(workspaceId: number, id: number): Promise<void> {
   await call(`${ws(workspaceId)}/auth-profiles/${String(id)}`, 'DELETE');
 }

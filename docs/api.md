@@ -69,6 +69,7 @@ Base path: `/api/v1`. Every resource lives under a workspace:
 | `GET/POST /workspaces/{w}/load-profiles` · `GET/PUT/DELETE …/{id}` | viewer/editor | |
 | `GET/POST /workspaces/{w}/datasets` · `GET/DELETE …/{id}` | viewer/editor | POST is multipart: `file` (required), `name`, `format` |
 | `GET /workspaces/{w}/datasets/{id}/preview?limit=` | viewer | up to 100 rows (default 20) |
+| `POST /workspaces/{w}/auth-profiles/{id}/test` | editor | "Test auth": `{environmentId?}`. The worker acquires the profile's credential once (OAuth2 token or login) and returns a `DebugResult` with the exchange and `auth` steps, all secrets masked. `400` for static types. Token/login URLs go through the guard and allowlist; audited as `auth_profile.test` |
 | `POST /workspaces/{w}/requests/{id}/send` | editor | debug Send (synchronous): `{environmentId?, request?}`, where `request` is unsaved editor state; returns a `DebugResult` |
 | `POST /workspaces/{w}/runs` | editor | start a load test: `{requestId, environmentId?, loadProfileId \| load}`; returns `202` and the run |
 | `GET /workspaces/{w}/runs?kind=load\|debug&status=&requestId=&limit=&before=` | viewer | newest first; `nextBefore` cursor. Items include `summary` (once finished) and the `load` name/spec, but not the request snapshot |
@@ -123,6 +124,20 @@ Base path: `/api/v1`. Every resource lives under a workspace:
 
 \* required
 
+**How each type authenticates** (engine behavior):
+
+| Type | Behavior |
+| --- | --- |
+| `bearer`, `basic`, `api_key` | static header or query parameter |
+| `digest` | k6 answers the 401 challenge (MD5, `qop=auth`); the challenge hop is not counted as a failed request |
+| `oauth2_client_credentials`, `oauth2_password` | token fetched once in k6's `setup()` and shared; each VU refreshes it itself shortly before it expires (20 % of its lifetime, at most 30 s), using the refresh token when there is one and falling back to the full grant when that is refused. Client authentication in the form body or as HTTP Basic |
+| `login_flow` | the login request runs with `{{$auth.<secret>}}` templates; the credential is extracted from the JSON body, a header or a cookie and applied as a bearer token, a header or a cookie. Scope `once` logs in a single time in `setup()`, `per-vu` once per VU; `ttlSeconds` > 0 logs in again after that many seconds |
+| `cookie_session` | optional login per VU; the VU's cookie jar is kept across iterations (k6 normally clears it every iteration) |
+
+For every acquired credential a `401` response triggers one re-acquisition and one retry of the
+request (that first `401` is not counted as a failed request). A failed acquisition fails the run
+at setup, or the iteration if it happens later.
+
 ## Load profiles
 
 `{name, kind: load|stress|spike|soak|custom, spec, thresholds}`.
@@ -149,11 +164,11 @@ expression `p(95)<500`.
 A run's `id` is a ULID. Statuses: `queued`, `running`, `passed` (k6 exit 0), `failed` (thresholds
 crossed, exit 99), `aborted`, `error`. Every start checks, in order:
 
-1. Validation. Only REST requests can run in this phase, with auth types none, bearer, basic and
-   api_key.
+1. Validation. Only REST requests can run in this phase. All auth types are supported (see below).
 2. The target guard: the host is resolved, and private or metadata addresses are blocked unless
-   `ALLOW_PRIVATE_TARGETS`.
-3. The allowlist, when required.
+   `ALLOW_PRIVATE_TARGETS`. The same check applies to the token or login URL of the request's auth
+   profile.
+3. The allowlist, when required (also for token and login URLs).
 4. Workspace quotas: peak VUs, duration, concurrent runs, runs per day.
 
 The URL's scheme and host may only use non-secret environment variables, because the target must
@@ -168,6 +183,8 @@ be known before the run starts.
   "response": { "status": 200, "proto": "HTTP/1.1", "headers": {…}, "body": "…", "bodyBytes": 512, "bodyTruncated": false,
                 "timings": {"duration": 1.2, "waiting": 0.9, …}, "error": "", "errorCode": 0 },
   "checks":   [{"name": "status is 2xx", "passed": true}],
+  "auth":     [{"step": "oauth2 client_credentials", "method": "POST", "url": "http://…/oauth/token",
+                "status": 200, "ok": true, "expiresInSec": 3600}],   // how credentials were obtained; never the credential
   "logs": [], "warnings": ["unresolved variable {{nope}}"], "error": ""
 }
 ```

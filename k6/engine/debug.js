@@ -1,10 +1,20 @@
 // Structured output for debug sends, parsed by the worker from the console
 // output file. The worker masks secrets and truncates bodies again.
 
+import { scrubBody, scrubSetCookie } from './mask.js';
+import { stripUserInfo } from './request.js';
+
 export const DEBUG_PREFIX = '__AAT_DEBUG__ ';
 
+let masker = null;
+
+/** Registers the run-time masker; everything emitted passes through it. */
+export function setMasker(m) {
+  masker = m;
+}
+
 export function emit(type, data) {
-  console.log(DEBUG_PREFIX + JSON.stringify({ type, data }));
+  console.log(DEBUG_PREFIX + JSON.stringify({ type, data: masker ? masker.maskDeep(data) : data }));
 }
 
 function truncate(s, max) {
@@ -18,22 +28,33 @@ function listHeaders(h) {
   return out;
 }
 
-/** Emits the request as sent, the response and the check results. */
-export function emitExchange(res, checks, maxBody) {
+/**
+ * Emits the request as sent, the response and the check results. With
+ * opts.scrub (credential-acquisition exchanges) token-like JSON fields and
+ * Set-Cookie values in the response are masked as well.
+ */
+export function emitExchange(res, checks, maxBody, opts = {}) {
   const sent = res.request || {};
   const reqBody = truncate(typeof sent.body === 'string' ? sent.body : '', maxBody);
   emit('request', {
     method: sent.method,
-    url: sent.url,
+    url: stripUserInfo(sent.url),
     headers: listHeaders(sent.headers),
     body: reqBody.body,
     bodyTruncated: reqBody.truncated,
   });
-  const body = truncate(typeof res.body === 'string' ? res.body : '', maxBody);
+  const responseHeaders = listHeaders(res.headers);
+  if (opts.scrub) {
+    for (const [k, v] of Object.entries(responseHeaders)) {
+      if (k.toLowerCase() === 'set-cookie') responseHeaders[k] = v.map(scrubSetCookie);
+    }
+  }
+  const text = typeof res.body === 'string' ? (opts.scrub ? scrubBody(res.body) : res.body) : '';
+  const body = truncate(text, maxBody);
   emit('response', {
     status: res.status,
     proto: res.proto || '',
-    headers: listHeaders(res.headers),
+    headers: responseHeaders,
     body: body.body,
     bodyBytes: typeof res.body === 'string' ? res.body.length : 0,
     bodyTruncated: body.truncated,

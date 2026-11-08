@@ -44,6 +44,7 @@ type Inputs struct {
 	Mode       domain.RunKind
 	Request    domain.RunRequestSnapshot
 	Load       domain.RunLoadSnapshot // ignored in debug mode
+	AuthTest   bool                   // debug only: just acquire the profile's credential
 	EnvSecrets map[string]string      // environment secret variables by key
 	Auth       map[string]string      // auth profile secrets by key
 	// BlockedCIDRs come from the target guard; empty when private targets are allowed.
@@ -75,6 +76,7 @@ type EngineAuth struct {
 type EngineConfig struct {
 	Version    int                `json:"version"`
 	Mode       domain.RunKind     `json:"mode"`
+	AuthTest   bool               `json:"authTest,omitempty"`
 	Request    domain.RequestSpec `json:"request"`
 	Auth       *EngineAuth        `json:"auth"`
 	Vars       map[string]string  `json:"vars"`
@@ -90,8 +92,13 @@ type EngineDebug struct {
 	MaxBodyBytes int `json:"maxBodyBytes"`
 }
 
-// Supported engine auth types in this phase.
-var engineAuthTypes = []domain.AuthType{domain.AuthTypeNone, domain.AuthTypeBearer, domain.AuthTypeBasic, domain.AuthTypeAPIKey}
+// engineAuthTypes are the auth types the engine can apply: static credentials
+// (none, bearer, basic, api key, digest) and credentials acquired at run time
+// (OAuth2 grants, login flows, cookie sessions).
+var engineAuthTypes = []domain.AuthType{
+	domain.AuthTypeNone, domain.AuthTypeBearer, domain.AuthTypeBasic, domain.AuthTypeDigest, domain.AuthTypeAPIKey,
+	domain.AuthTypeOAuth2ClientCredentials, domain.AuthTypeOAuth2Password, domain.AuthTypeLoginFlow, domain.AuthTypeCookieSession,
+}
 
 // SupportsAuth reports whether the engine can apply auth type t.
 func SupportsAuth(t domain.AuthType) bool { return slices.Contains(engineAuthTypes, t) }
@@ -109,7 +116,7 @@ func Build(in Inputs) (Plan, error) {
 	var basics []redact.Basic
 
 	cfg := EngineConfig{
-		Version: 1, Mode: in.Mode, Request: req, Vars: map[string]string{}, SecretVars: map[string]string{},
+		Version: 1, Mode: in.Mode, AuthTest: in.AuthTest && in.Mode == domain.RunKindDebug, Request: req, Vars: map[string]string{}, SecretVars: map[string]string{},
 		Debug: EngineDebug{MaxBodyBytes: in.MaxDebugBody},
 	}
 	if e := in.Request.Environment; e != nil {
@@ -124,6 +131,7 @@ func Build(in Inputs) (Plan, error) {
 			secretValues = append(secretValues, in.EnvSecrets[k])
 		}
 	}
+	keepCookies := false // cookie sessions must survive from one iteration to the next
 	if a := in.Request.Auth; a != nil && a.Type != domain.AuthTypeNone {
 		if !SupportsAuth(a.Type) {
 			return Plan{}, fmt.Errorf("auth type %s is not supported by the engine yet", a.Type)
@@ -136,10 +144,20 @@ func Build(in Inputs) (Plan, error) {
 			env = append(env, name+"="+in.Auth[k])
 			secretValues = append(secretValues, in.Auth[k])
 		}
-		if a.Type == domain.AuthTypeBasic {
+		switch a.Type {
+		case domain.AuthTypeBasic, domain.AuthTypeDigest:
+			// Basic sends base64(user:pass); digest credentials travel in the URL.
 			var c domain.UsernameConfig
 			if err := json.Unmarshal(a.Config, &c); err == nil {
 				basics = append(basics, redact.Basic{Username: c.Username, Password: in.Auth["password"]})
+			}
+		case domain.AuthTypeCookieSession:
+			keepCookies = true
+		case domain.AuthTypeOAuth2ClientCredentials, domain.AuthTypeOAuth2Password:
+			// Client authentication "basic" sends base64(clientId:clientSecret).
+			var c domain.OAuth2Config
+			if err := json.Unmarshal(a.Config, &c); err == nil {
+				basics = append(basics, redact.Basic{Username: c.ClientID, Password: in.Auth["clientSecret"]})
 			}
 		}
 		cfg.Auth = ea
@@ -151,6 +169,10 @@ func Build(in Inputs) (Plan, error) {
 		"insecureSkipTLSVerify": req.InsecureSkipTLS,
 		"setupTimeout":          "60s",
 		"teardownTimeout":       "60s",
+	}
+	if keepCookies {
+		// k6 clears a VU's cookie jar every iteration by default, which would drop the session.
+		options["noCookiesReset"] = true
 	}
 	var timeout time.Duration
 	switch in.Mode {

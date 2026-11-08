@@ -63,6 +63,9 @@ type RunRequestSnapshot struct {
 	Auth        *AuthSnapshot        `json:"auth"`
 	Environment *EnvironmentSnapshot `json:"environment"`
 	TargetHost  string               `json:"targetHost"`
+	// AuthTest marks a "Test auth" run: the engine only acquires the profile's
+	// credential and reports the exchange; Request is a placeholder.
+	AuthTest bool `json:"authTest,omitempty"`
 }
 
 // RunLoadSnapshot is stored in runs.load_snapshot.
@@ -206,17 +209,32 @@ type DebugCheck struct {
 	Passed bool   `json:"passed"`
 }
 
+// DebugAuthStep is one credential acquisition during a debug run: an OAuth2
+// token request, a login, or the retry after a 401. It never carries the credential.
+type DebugAuthStep struct {
+	Step         string  `json:"step"`
+	Method       string  `json:"method,omitempty"`
+	URL          string  `json:"url,omitempty"`
+	Status       int     `json:"status,omitempty"`
+	DurationMs   float64 `json:"durationMs,omitempty"`
+	OK           bool    `json:"ok"`
+	Message      string  `json:"message,omitempty"`
+	ExpiresInSec int     `json:"expiresInSec,omitempty"`
+	TTLSeconds   int     `json:"ttlSeconds,omitempty"`
+}
+
 // DebugResult is returned by a debug send.
 type DebugResult struct {
-	RunID      string         `json:"runId"`
-	Status     RunStatus      `json:"status"`
-	DurationMs int64          `json:"durationMs"`
-	Request    *DebugRequest  `json:"request"`
-	Response   *DebugResponse `json:"response"`
-	Checks     []DebugCheck   `json:"checks"`
-	Logs       []string       `json:"logs"`
-	Warnings   []string       `json:"warnings"`
-	Error      string         `json:"error,omitempty"`
+	RunID      string          `json:"runId"`
+	Status     RunStatus       `json:"status"`
+	DurationMs int64           `json:"durationMs"`
+	Request    *DebugRequest   `json:"request"`
+	Response   *DebugResponse  `json:"response"`
+	Checks     []DebugCheck    `json:"checks"`
+	Auth       []DebugAuthStep `json:"auth"`
+	Logs       []string        `json:"logs"`
+	Warnings   []string        `json:"warnings"`
+	Error      string          `json:"error,omitempty"`
 }
 
 // RunEvent is published on a run's live stream.

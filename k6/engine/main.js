@@ -5,13 +5,16 @@
 // config.json (written by the worker, no secrets); secrets come only from
 // environment variables (AAT_SECRET_*), referenced by name in config.json.
 
+import encoding from 'k6/encoding';
 import exec from 'k6/execution';
 import { check, sleep } from 'k6';
 // User hooks (phase 5). The worker always writes this module, as an empty
 // stub when the request has no script.
 import * as hooks from './hooks.js'; // eslint-disable-line no-unused-vars
+import { createAuth } from './auth.js';
 import { evaluateChecks } from './checks.js';
-import { emit, emitExchange } from './debug.js';
+import { emit, emitExchange, setMasker } from './debug.js';
+import { createMasker } from './mask.js';
 import { sendRest } from './protocols/rest.js';
 import { createResolver } from './vars.js';
 
@@ -28,9 +31,50 @@ function envLookup(mapping) {
 
 const secret = envLookup(config.secretVars);
 const authSecret = envLookup(config.auth && config.auth.secretEnv);
+const debug = config.mode === 'debug';
 
+// Credentials obtained at run time (access tokens, sessions) are not known to
+// the worker's redactor, so the engine masks them before emitting anything.
+const mask = createMasker((s) => encoding.b64encode(s));
+setMasker(mask);
+
+// Auth templates resolve through whichever resolver belongs to the current iteration.
+let currentResolver = null;
+const resolveNow = (s) => (currentResolver ? currentResolver.resolve(s) : s);
+
+// One auth runtime per VU (k6 module scope is per VU).
+let authRuntime = null;
+function auth() {
+  if (!authRuntime) {
+    authRuntime = createAuth(config.auth, {
+      secret: authSecret,
+      resolve: resolveNow,
+      mask,
+      onStep: debug ? (s) => emit('auth', s) : undefined,
+    });
+  }
+  return authRuntime;
+}
+
+function newResolver(vu, iteration, sequence) {
+  return createResolver({
+    vars: {},
+    data: null,
+    env: config.vars,
+    secret,
+    auth: authSecret,
+    vu,
+    iteration,
+    sequence,
+  });
+}
+
+// Scope "once": acquire a token (or login) a single time; every VU adopts it.
 export function setup() {
-  return {};
+  if (config.authTest) return {}; // "Test auth" acquires in its single iteration so the exchange is shown
+  currentResolver = newResolver(0, 0, 0);
+  const state = auth().acquireInSetup();
+  return state ? { auth: state } : {};
 }
 
 function thinkTime() {
@@ -40,25 +84,46 @@ function thinkTime() {
   if (ms > 0) sleep(ms / 1000);
 }
 
-export default function () {
-  const resolver = createResolver({
-    vars: {},
-    data: null,
-    env: config.vars,
-    secret,
-    auth: authSecret,
-    vu: exec.vu.idInTest,
-    iteration: exec.vu.iterationInScenario,
-    sequence: exec.scenario.iterationInTest,
-  });
-  const debug = config.mode === 'debug';
+function failure(e) {
+  return String(e && e.message ? e.message : e);
+}
+
+export default function (data) {
+  const resolver = newResolver(exec.vu.idInTest, exec.vu.iterationInScenario, exec.scenario.iterationInTest);
+  currentResolver = resolver;
+  const rt = auth();
+  const setupAuth = data && data.auth;
+
+  if (config.authTest) {
+    try {
+      rt.begin(undefined);
+      const ex = rt.lastExchange();
+      if (ex) emitExchange(ex, [], config.debug.maxBodyBytes, { scrub: true });
+      else emit('warning', 'this auth type has nothing to acquire: its credentials are static');
+    } catch (e) {
+      const ex = rt.lastExchange();
+      if (ex) emitExchange(ex, [], config.debug.maxBodyBytes, { scrub: true });
+      emit('error', failure(e));
+    }
+    return;
+  }
 
   let res;
   try {
-    res = sendRest(config, resolver, authSecret);
+    rt.begin(setupAuth);
+    const retryable = rt.canRefresh();
+    res = sendRest(config, resolver, rt, { tolerate401: retryable });
+    // A rejected credential (revoked, or expired earlier than announced): log in
+    // again and retry the request once.
+    if (res.status === 401 && retryable) {
+      rt.invalidate();
+      rt.begin(setupAuth);
+      if (debug) emit('auth', { step: 'retry after 401', ok: true });
+      res = sendRest(config, resolver, rt);
+    }
   } catch (e) {
     if (debug) {
-      emit('error', String(e && e.message ? e.message : e));
+      emit('error', failure(e));
       return;
     }
     throw e;

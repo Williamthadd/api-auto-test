@@ -98,6 +98,7 @@ func (h *api) registerRoutes(v1 *gin.RouterGroup) {
 	ws.GET("/auth-profiles/:id", h.handle(h.getAuthProfile))
 	ws.PUT("/auth-profiles/:id", h.handle(h.updateAuthProfile))
 	ws.DELETE("/auth-profiles/:id", h.handle(h.deleteAuthProfile))
+	ws.POST("/auth-profiles/:id/test", h.handle(h.testAuthProfile))
 
 	ws.GET("/load-profiles", h.handle(h.listLoadProfiles))
 	ws.POST("/load-profiles", h.handle(h.createLoadProfile))

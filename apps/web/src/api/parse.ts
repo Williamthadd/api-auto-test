@@ -177,6 +177,7 @@ export function parseDebugResult(v: unknown): DebugResult {
     request: isRecord(o.request) ? o.request : null,
     response: isRecord(o.response) ? o.response : null,
     checks: list(o.checks),
+    auth: list(o.auth),
     logs: list(o.logs),
     warnings: list(o.warnings),
   } as unknown as DebugResult;

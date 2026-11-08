@@ -361,6 +361,19 @@ export interface DebugCheck {
   passed: boolean;
 }
 
+/** One credential acquisition (token request, login, retry after a 401); never carries the credential. */
+export interface DebugAuthStep {
+  step: string;
+  method?: string;
+  url?: string;
+  status?: number;
+  durationMs?: number;
+  ok: boolean;
+  message?: string;
+  expiresInSec?: number;
+  ttlSeconds?: number;
+}
+
 export interface DebugResult {
   runId: string;
   status: RunStatus;
@@ -368,6 +381,7 @@ export interface DebugResult {
   request: DebugRequest | null;
   response: DebugResponse | null;
   checks: DebugCheck[];
+  auth: DebugAuthStep[];
   logs: string[];
   warnings: string[];
   error?: string;

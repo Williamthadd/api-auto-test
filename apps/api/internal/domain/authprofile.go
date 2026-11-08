@@ -40,6 +40,30 @@ type AuthProfile struct {
 	Timestamps
 }
 
+// AuthURLs returns the URL templates a profile calls to obtain credentials
+// (token endpoint, login request). Static types return none. The caller
+// resolves non-secret variables and applies the target guard to each.
+func (p AuthProfile) AuthURLs() []string {
+	switch p.Type {
+	case AuthTypeOAuth2ClientCredentials, AuthTypeOAuth2Password:
+		var c OAuth2Config
+		if json.Unmarshal(p.Config, &c) == nil && c.TokenURL != "" {
+			return []string{c.TokenURL}
+		}
+	case AuthTypeLoginFlow:
+		var c LoginFlowConfig
+		if json.Unmarshal(p.Config, &c) == nil && c.Request.URL != "" {
+			return []string{c.Request.URL}
+		}
+	case AuthTypeCookieSession:
+		var c CookieSessionConfig
+		if json.Unmarshal(p.Config, &c) == nil && c.Login != nil && c.Login.URL != "" {
+			return []string{c.Login.URL}
+		}
+	}
+	return nil
+}
+
 // AuthProfileInput creates or replaces a profile. In Secrets a string sets the
 // value, null deletes it, and an absent key keeps the stored value.
 type AuthProfileInput struct {

@@ -40,6 +40,7 @@ const sendResult: DebugResult = {
     timings: { duration: 2 },
   },
   checks: [{ name: 'status is 2xx', passed: true }],
+  auth: [],
   logs: [],
   warnings: [],
 };

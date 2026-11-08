@@ -131,14 +131,130 @@ func TestBuildDebugMode(t *testing.T) {
 
 func TestBuildRejectsUnsupported(t *testing.T) {
 	in := baseInputs()
-	in.Request.Auth.Type = domain.AuthTypeOAuth2ClientCredentials
-	if _, err := Build(in); err == nil {
-		t.Error("oauth2 should not be supported yet")
-	}
-	in = baseInputs()
 	in.Request.Request.Protocol = domain.ProtocolGraphQL
 	if _, err := Build(in); err == nil {
 		t.Error("graphql should not be supported yet")
+	}
+	in = baseInputs()
+	in.Request.Auth.Type = domain.AuthType("kerberos")
+	if _, err := Build(in); err == nil {
+		t.Error("an unknown auth type must be rejected")
+	}
+}
+
+func TestEveryAuthTypeKeepsSecretsOutOfConfigAndArgs(t *testing.T) {
+	tests := []struct {
+		name    string
+		typ     domain.AuthType
+		config  string
+		secrets map[string]string
+		// a transformation of the secrets that appears on the wire and must be masked
+		wire []string
+	}{
+		{"bearer", domain.AuthTypeBearer, `{"prefix":"Bearer","headerName":"Authorization"}`, map[string]string{"token": "tok-secret-1"}, nil},
+		{"digest", domain.AuthTypeDigest, `{"username":"ann"}`, map[string]string{"password": "digest-pw-2"}, []string{"http://ann:digest-pw-2@h/", "http://ann:digest-pw-2%40x@h/"}},
+		{"oauth2 client credentials", domain.AuthTypeOAuth2ClientCredentials, `{"tokenUrl":"{{baseUrl}}/t","clientId":"cid","clientAuth":"basic"}`,
+			map[string]string{"clientSecret": "client-secret-3"}, []string{"Basic Y2lkOmNsaWVudC1zZWNyZXQtMw=="}},
+		{"oauth2 password", domain.AuthTypeOAuth2Password, `{"tokenUrl":"{{baseUrl}}/t","clientId":"cid","username":"ann","clientAuth":"body"}`,
+			map[string]string{"password": "user-pw-4", "clientSecret": "client-secret-5"}, []string{"grant_type=password&password=user-pw-4"}},
+		{"login flow", domain.AuthTypeLoginFlow, `{"request":{"method":"POST","url":"{{baseUrl}}/login","bodyType":"json","body":"{{$auth.pass}}"},"extract":{"from":"json","path":"$.t"},"apply":{"as":"bearer"},"scope":"once"}`,
+			map[string]string{"pass": "login-pw-6", "user": "login-user-7"}, nil},
+		{"cookie session", domain.AuthTypeCookieSession, `{"login":{"method":"POST","url":"{{baseUrl}}/login","bodyType":"json","body":"{{$auth.pass}}"}}`,
+			map[string]string{"pass": "cookie-pw-8"}, nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			in := baseInputs()
+			in.Request.Auth = &domain.AuthSnapshot{Type: tt.typ, Config: json.RawMessage(tt.config)}
+			in.Auth = tt.secrets
+			p, err := Build(in)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, v := range tt.secrets {
+				if strings.Contains(string(p.Config), v) || strings.Contains(strings.Join(p.Args, " "), v) {
+					t.Errorf("secret %q leaked into config.json or argv", v)
+				}
+				if got := p.Redactor.String("x " + v + " y"); strings.Contains(got, v) {
+					t.Errorf("redactor missed %q: %q", v, got)
+				}
+			}
+			for _, w := range tt.wire {
+				for _, v := range tt.secrets {
+					if got := p.Redactor.String(w); strings.Contains(got, v) {
+						t.Errorf("wire form %q still contains %q after masking: %q", w, v, got)
+					}
+				}
+				if got := p.Redactor.String(w); strings.Contains(w, "Basic ") && strings.Contains(got, "Y2lkOm") {
+					t.Errorf("derived Basic credential not masked: %q", got)
+				}
+			}
+			var cfg EngineConfig
+			if err := json.Unmarshal(p.Config, &cfg); err != nil {
+				t.Fatal(err)
+			}
+			if cfg.Auth == nil || cfg.Auth.Type != tt.typ || len(cfg.Auth.SecretEnv) != len(tt.secrets) {
+				t.Errorf("engine auth = %+v", cfg.Auth)
+			}
+			// Free-form secret names are reachable only through the env var mapping.
+			for name, env := range cfg.Auth.SecretEnv {
+				if !strings.HasPrefix(env, "AAT_SECRET_A") || strings.Contains(env, name) {
+					t.Errorf("secret %q maps to %q", name, env)
+				}
+			}
+		})
+	}
+}
+
+func TestCookiesPersistOnlyForCookieSessions(t *testing.T) {
+	has := func(p Plan) bool {
+		var cfg EngineConfig
+		if err := json.Unmarshal(p.Config, &cfg); err != nil {
+			t.Fatal(err)
+		}
+		v, ok := cfg.Options["noCookiesReset"]
+		return ok && v == true
+	}
+	in := baseInputs()
+	in.Request.Auth = &domain.AuthSnapshot{Type: domain.AuthTypeCookieSession, Config: json.RawMessage(`{}`)}
+	p, err := Build(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !has(p) {
+		t.Error("a cookie session must keep its cookies across iterations")
+	}
+	for _, typ := range []domain.AuthType{domain.AuthTypeBasic, domain.AuthTypeLoginFlow, domain.AuthTypeNone} {
+		in := baseInputs()
+		in.Request.Auth = &domain.AuthSnapshot{Type: typ, Config: json.RawMessage(`{"username":"u","request":{"url":"x"},"extract":{"from":"json","path":"$.t"},"apply":{"as":"bearer"}}`)}
+		p, err := Build(in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if has(p) {
+			t.Errorf("%s must not change cookie handling", typ)
+		}
+	}
+}
+
+func TestAuthTestOnlyInDebugMode(t *testing.T) {
+	for _, tt := range []struct {
+		mode domain.RunKind
+		want bool
+	}{{domain.RunKindDebug, true}, {domain.RunKindLoad, false}} {
+		in := baseInputs()
+		in.Mode, in.AuthTest = tt.mode, true
+		p, err := Build(in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var cfg EngineConfig
+		if err := json.Unmarshal(p.Config, &cfg); err != nil {
+			t.Fatal(err)
+		}
+		if cfg.AuthTest != tt.want {
+			t.Errorf("mode %s: authTest = %v, want %v", tt.mode, cfg.AuthTest, tt.want)
+		}
 	}
 }
 

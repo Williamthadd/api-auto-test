@@ -16,8 +16,44 @@ const existing: AuthProfile = {
   updatedAt: '',
 };
 
+const oauth: AuthProfile = {
+  id: 5,
+  name: 'Testbed OAuth',
+  type: 'oauth2_client_credentials',
+  config: { tokenUrl: '{{baseUrl}}/oauth/token', clientId: 'testbed-client', clientAuth: 'body' },
+  secrets: { clientSecret: { hasValue: true } },
+  createdAt: '',
+  updatedAt: '',
+};
+
+const testResult = {
+  runId: 'R1',
+  status: 'passed',
+  durationMs: 40,
+  request: {
+    method: 'POST',
+    url: 'http://127.0.0.1:8090/oauth/token',
+    headers: { 'Content-Type': ['application/x-www-form-urlencoded'] },
+    body: 'grant_type=client_credentials&client_id=testbed-client&client_secret=***',
+    bodyTruncated: false,
+  },
+  response: {
+    status: 200,
+    proto: 'HTTP/1.1',
+    headers: {},
+    body: '{"access_token":"***","expires_in":3600}',
+    bodyBytes: 40,
+    bodyTruncated: false,
+    timings: { duration: 3 },
+  },
+  checks: [],
+  auth: [{ step: 'oauth2 client_credentials', ok: true, status: 200, expiresInSec: 3600 }],
+  logs: [],
+  warnings: [],
+};
+
 function setup(opts: { slowRefetch?: boolean } = {}) {
-  let items: AuthProfile[] = [existing];
+  let items: AuthProfile[] = [existing, oauth];
   let listCalls = 0;
   const api = routeFetch({
     'GET /me': () => ({ user: { id: 1 }, workspaces: [{ id: 1, name: 'W', role: 'owner' }] }),
@@ -46,6 +82,7 @@ function setup(opts: { slowRefetch?: boolean } = {}) {
       items = [...items, created];
       return created;
     },
+    'POST /workspaces/1/auth-profiles/5/test': () => testResult,
     'PUT /workspaces/1/auth-profiles/3': (body) => ({
       ...existing,
       ...(body as object),
@@ -122,5 +159,66 @@ describe('AuthProfilesDialog', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Create profile' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('Token is required.');
     expect(api.calls.some((c) => c.method === 'POST')).toBe(false);
+  });
+
+  describe('Test auth', () => {
+    it('runs the saved profile and shows the masked exchange', async () => {
+      const api = setup();
+      await userEvent.click(await screen.findByRole('button', { name: /Testbed OAuth/ }));
+      await userEvent.click(await screen.findByRole('button', { name: 'Test auth' }));
+
+      expect(await screen.findByText(/"access_token": "\*\*\*"/)).toBeInTheDocument();
+      expect(screen.getByRole('region', { name: 'Authentication' })).toHaveTextContent(
+        'token valid for 3600 s',
+      );
+      const call = api.calls.find((c) => c.path.endsWith('/test'));
+      expect(call?.method).toBe('POST');
+      expect(call?.body).toEqual({ environmentId: null });
+    });
+
+    it('is unavailable while the form has unsaved changes', async () => {
+      setup();
+      await userEvent.click(await screen.findByRole('button', { name: /Testbed OAuth/ }));
+      await userEvent.type(await screen.findByLabelText(/Client ID/), 'x');
+      expect(screen.getByRole('button', { name: 'Test auth' })).toBeDisabled();
+      expect(screen.getByText(/Save your changes first/)).toBeInTheDocument();
+    });
+
+    it('explains that static credentials have nothing to acquire', async () => {
+      setup();
+      await userEvent.click(await screen.findByRole('button', { name: /Testbed basic/ }));
+      expect(await screen.findByText(/nothing to acquire/)).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Test auth' })).not.toBeInTheDocument();
+    });
+
+    it('shows a refusal such as a blocked token URL', async () => {
+      const api = routeFetch({
+        'GET /me': () => ({ user: { id: 1 }, workspaces: [{ id: 1, name: 'W', role: 'owner' }] }),
+        'GET /workspaces/1/auth-profiles': () => ({ items: [oauth] }),
+        'POST /workspaces/1/auth-profiles/5/test': () =>
+          new Response(
+            JSON.stringify({
+              error: {
+                code: 'target_blocked',
+                message: 'auth profile "Testbed OAuth": 169.254.169.254 is link-local',
+              },
+            }),
+            { status: 403, headers: { 'Content-Type': 'application/json' } },
+          ),
+      });
+      renderApp(
+        <Routes>
+          <Route
+            path="/w/:workspaceId"
+            element={<AuthProfilesDialog workspaceId={1} onClose={() => undefined} />}
+          />
+        </Routes>,
+        '/w/1',
+      );
+      await userEvent.click(await screen.findByRole('button', { name: /Testbed OAuth/ }));
+      await userEvent.click(await screen.findByRole('button', { name: 'Test auth' }));
+      expect(await screen.findByRole('alert')).toHaveTextContent('169.254.169.254');
+      expect(api.calls.some((c) => c.path.endsWith('/test'))).toBe(true);
+    });
   });
 });

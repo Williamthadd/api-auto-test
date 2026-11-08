@@ -254,6 +254,7 @@ func (w *Worker) execute(ctx context.Context, job *service.RunJob) (service.RunO
 	}
 	plan, err := runplan.Build(runplan.Inputs{
 		Mode: job.Kind, Request: job.Request, Load: job.Load, EnvSecrets: job.EnvSecrets, Auth: job.AuthSecrets,
+		AuthTest:     job.Request.AuthTest,
 		BlockedCIDRs: w.cfg.BlockedCIDRs, MaxDebugBody: w.cfg.Limits.MaxDebugBodyBytes + 4096, // masked, then cut
 		DebugTimeout: w.cfg.DebugTimeout, MaxRunDuration: w.cfg.MaxRunDuration, UserAgent: w.cfg.UserAgent,
 	})
@@ -437,7 +438,7 @@ func (w *Worker) storeLogs(ctx context.Context, job *service.RunJob, lines []k6o
 // buildDebugResult assembles the engine's debug events, masking every
 // string before it leaves the worker and truncating bodies after masking.
 func buildDebugResult(events []k6out.DebugEvent, logs []k6out.ConsoleLine, red *redact.Redactor, maxBody int) *domain.DebugResult {
-	res := &domain.DebugResult{Checks: []domain.DebugCheck{}, Logs: []string{}, Warnings: []string{}}
+	res := &domain.DebugResult{Checks: []domain.DebugCheck{}, Auth: []domain.DebugAuthStep{}, Logs: []string{}, Warnings: []string{}}
 	maskHeaders := func(h map[string][]string) map[string][]string {
 		out := make(map[string][]string, len(h))
 		for k, vs := range h {
@@ -478,6 +479,13 @@ func buildDebugResult(events []k6out.DebugEvent, logs []k6out.ConsoleLine, red *
 			var c []domain.DebugCheck
 			if json.Unmarshal(ev.Data, &c) == nil {
 				res.Checks = c
+			}
+		case "auth":
+			var st domain.DebugAuthStep
+			if json.Unmarshal(ev.Data, &st) == nil {
+				st.URL = red.String(st.URL)
+				st.Message = red.String(st.Message)
+				res.Auth = append(res.Auth, st)
 			}
 		case "warning":
 			var msg string

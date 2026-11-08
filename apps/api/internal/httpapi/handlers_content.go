@@ -208,6 +208,25 @@ func (h *api) listAuthProfiles(c *gin.Context) (int, any, error) {
 	return http.StatusOK, list(p), err
 }
 
+// testAuthProfile makes the worker acquire the profile's credential once and
+// returns the masked exchange.
+func (h *api) testAuthProfile(c *gin.Context) (int, any, error) {
+	id, err := idParam(c, "id")
+	if err != nil {
+		return 0, nil, err
+	}
+	var body struct {
+		EnvironmentID *uint64 `json:"environmentId"`
+	}
+	if c.Request.ContentLength != 0 || c.ContentType() != "" {
+		if err := decodeJSON(c, &body); err != nil {
+			return 0, nil, err
+		}
+	}
+	res, err := h.svc.TestAuthProfile(c.Request.Context(), actorFrom(c), id, body.EnvironmentID)
+	return http.StatusOK, res, err
+}
+
 func (h *api) getAuthProfile(c *gin.Context) (int, any, error) {
 	id, err := idParam(c, "id")
 	if err != nil {

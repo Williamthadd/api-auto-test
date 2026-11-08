@@ -61,12 +61,14 @@ type server struct {
 	nextID int
 	log    []LoggedRequest
 	logCap int
+
+	auth *authState
 }
 
 // NewHandler returns the testbed's routes. GraphQL and WebSocket endpoints
 // arrive in later phases (see README.md).
 func NewHandler(logger *slog.Logger) http.Handler {
-	s := &server{logger: logger, items: map[int]json.RawMessage{}, nextID: 1, logCap: 5000}
+	s := &server{logger: logger, items: map[int]json.RawMessage{}, nextID: 1, logCap: 5000, auth: newAuthState()}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
@@ -90,7 +92,10 @@ func NewHandler(logger *slog.Logger) http.Handler {
 	mux.HandleFunc("GET /redirect/{n}", handleRedirectChain)
 	mux.HandleFunc("GET /redirect-to", handleRedirectTo)
 
-	// Protected endpoints (REST auth types; OAuth/login/digest arrive in phase 4).
+	// Digest, OAuth2 (/oauth/token, /oauth/protected), login and sessions.
+	s.auth.routes(mux)
+
+	// Protected endpoints for the static REST auth types.
 	mux.HandleFunc("/auth/bearer", requireAuth(checkBearer, `Bearer realm="testbed"`))
 	mux.HandleFunc("/auth/basic", requireAuth(checkBasic, `Basic realm="testbed"`))
 	mux.HandleFunc("/auth/apikey-header", requireAuth(func(r *http.Request) bool { return equal(r.Header.Get("X-API-Key"), APIKey) }, ""))
@@ -398,5 +403,6 @@ func (s *server) reset(w http.ResponseWriter, _ *http.Request) {
 	s.items = map[int]json.RawMessage{}
 	s.nextID = 1
 	s.mu.Unlock()
+	s.auth.reset()
 	w.WriteHeader(http.StatusNoContent)
 }

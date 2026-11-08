@@ -377,3 +377,50 @@ PATH, which the engine was not verified against.
 **D62. Browser verification is a scripted run in a real Chrome** (kept outside the repo). It found
 four bugs unit tests missed (a selector loop in the tab bar, a modal that focused its close button,
 a form that went blank after create, selects stretched to full width), each now covered by a test.
+
+## Phase 4 — full auth
+
+**D63. One auth runtime per VU, acquisition in HTTP calls of its own.** `k6/engine/auth.js` creates a
+runtime per VU (k6 module scope is per VU). Static types add headers/query/URL credentials;
+dynamic types (OAuth2, login flow, cookie session) call the token or login endpoint with k6's
+`http` module, tagged `name: "auth: …"`. Those calls are real requests and count in `http_reqs`
+and the latency metrics (they are few: once per token lifetime). Scope `once` acquires in
+`setup()` and passes the credential to the VUs; each VU refreshes on its own when it expires, so
+a token expiring mid-run never fails requests. The alternative, a shared refresh, is impossible in
+k6 (VUs cannot share mutable state).
+
+**D64. Refresh timing and refusal handling.** A token is refreshed after 80 % of its lifetime (at
+most 30 s before expiry). OAuth2 uses the refresh token when there is one and falls back to the full
+grant when it is refused; with rotating refresh tokens many VUs race for the same token, so the
+refusal is expected and k6 is told not to count a refused refresh (400/401) as a failed request.
+A `401` on a normal request triggers one re-acquisition and one retry, and that first `401`
+is marked expected for the same reason. Without an expiry (no `expires_in`, `ttlSeconds` 0) a
+credential is used until a `401`.
+
+**D65. Credentials the worker cannot know are masked in the engine.** The worker's redactor knows
+stored secrets; a token obtained at run time is unknown to it. The engine masks every acquired
+token, refresh token and login cookie (plain, URL-encoded, base64) before emitting debug output,
+and Test auth additionally scrubs token-like JSON keys and `Set-Cookie` values, because a login
+can return secrets the engine never extracted. Tokens are never logged by the engine and
+never appear in metrics (URLs are not metric tags).
+
+**D66. Token and login URLs are targets.** They go through the same guard and allowlist as the
+request URL and can use only static text or non-secret variables. Refusals name the auth profile.
+The check runs for runs, Sends and Test auth.
+
+**D67. Test auth.** `POST /auth-profiles/:id/test` is a debug run whose snapshot has `authTest` set:
+the engine only acquires the credential and emits the exchange, plus structured `auth` steps. It
+is available for OAuth2, login flow and cookie session (static types have nothing to acquire; the
+API answers 400 and the UI explains). It runs the *saved* profile (the UI disables the button
+while the form has unsaved changes), needs the editor role, and is audited.
+
+**D68. Cookie sessions keep the jar.** k6 clears a VU's cookie jar every iteration; cookie-session
+runs set `noCookiesReset` so the login done once per VU persists. Other auth types keep k6's default.
+
+**D69. Digest through k6.** k6 performs digest itself when given `user:pass@host` in the URL and
+`auth: 'digest'`; credentials are URL-encoded in, stripped from debug URLs, and the password is a
+known secret for the redactor. The 401 challenge hop is not counted as a failed request by k6.
+
+**D70. Testbed counters, not the request log, for auth assertions.** The request log is a bounded
+ring that heavy runs overflow; `/_testbed/auth-stats` counts token requests per grant, logins and
+protected-resource outcomes without a bound, and the e2e tests assert on deltas of those counters.

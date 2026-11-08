@@ -53,14 +53,14 @@ domain    types + validation + errors; JSON tags = API shapes (docs/api.md)
 repository  sqlc-generated queries (queries/*.sql) + Store.Tx; every query scoped by workspace_id
 ```
 
-## Current state (phase 3)
+## Current state (phase 4)
 
 | Piece | Status |
 | --- | --- |
 | API | CRUD (phase 1) plus runs: start (guard, allowlist, quotas), list, detail with summary, per-second metrics, logs, abort, live WebSocket stream, debug Send ([api.md](api.md)) |
 | Worker | load and debug slots, claim → plan → isolated run dir → k6 → per-second aggregation → summary, with heartbeat, abort, timeout and a reaper |
-| Engine | `k6/engine`: REST, with auth none/bearer/basic/api_key, templates and built-ins, checks, think time, debug output |
-| Testbed | REST CRUD, slow/flaky/status/redirect endpoints, bearer/basic/API-key protected endpoints, request log |
+| Engine | `k6/engine`: REST with every auth type (static, digest, OAuth2 with refresh, login flows, cookie sessions), templates and built-ins, checks, think time, debug output, run-time credential masking |
+| Testbed | REST CRUD, slow/flaky/status/redirect endpoints, bearer/basic/API-key/digest, OAuth2 (3 clients incl. short-lived), login (json/header/cookie) and sessions, request log, auth counters |
 | Web | collections tree (drag-and-drop), REST request editor (params, headers, body, auth, checks, settings), environments and auth-profile managers, debug Send with response viewer, Load Test panel with presets, live dashboard (WebSocket), run history and detail ([decisions](decisions.md) D53–D62) |
 
 ### Inside a run (worker)

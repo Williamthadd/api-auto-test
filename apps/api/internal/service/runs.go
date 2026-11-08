@@ -119,26 +119,11 @@ func (s *Service) buildRequestSnapshot(ctx context.Context, a domain.Actor, requ
 	}
 	snap := domain.RunRequestSnapshot{RequestID: &requestID, Request: spec}
 
-	vars := map[string]string{}
-	if envID != nil {
-		env, err := s.GetEnvironment(ctx, a, *envID)
-		if err != nil {
-			if errors.Is(err, domain.ErrNotFound) {
-				return domain.RunRequestSnapshot{}, domain.Invalid("environmentId", "environment not found in this workspace")
-			}
-			return domain.RunRequestSnapshot{}, err
-		}
-		es := &domain.EnvironmentSnapshot{ID: env.ID, Name: env.Name, Vars: map[string]string{}, SecretKeys: []string{}}
-		for _, v := range env.Variables {
-			if v.IsSecret {
-				es.SecretKeys = append(es.SecretKeys, v.Key)
-			} else if v.Value != nil {
-				es.Vars[v.Key] = *v.Value
-				vars[v.Key] = *v.Value
-			}
-		}
-		snap.Environment = es
+	envSnap, vars, err := s.environmentSnapshot(ctx, a, envID)
+	if err != nil {
+		return domain.RunRequestSnapshot{}, err
 	}
+	snap.Environment = envSnap
 
 	profileID, err := effectiveAuthProfile(ctx, q, a.WorkspaceID, spec, row.CollectionID)
 	if err != nil {
@@ -153,36 +138,84 @@ func (s *Service) buildRequestSnapshot(ctx context.Context, a domain.Actor, requ
 			return domain.RunRequestSnapshot{}, err
 		}
 		if !runplan.SupportsAuth(p.Type) {
-			return domain.RunRequestSnapshot{}, domain.Invalid("authProfileId", "auth type %s cannot be run yet (it arrives in phase 4)", p.Type)
+			return domain.RunRequestSnapshot{}, domain.Invalid("authProfileId", "auth type %s cannot be run", p.Type)
 		}
 		if p.Type != domain.AuthTypeNone {
-			keys := make([]string, 0, len(p.Secrets))
-			for k := range p.Secrets {
-				keys = append(keys, k)
+			snap.Auth = authSnapshot(p)
+		}
+		// Token and login endpoints are targets too: same SSRF guard and allowlist.
+		for _, u := range p.AuthURLs() {
+			if _, err := s.checkTarget(ctx, q, a, u, vars); err != nil {
+				return domain.RunRequestSnapshot{}, namedAuthError(p.Name, err)
 			}
-			slices.Sort(keys)
-			snap.Auth = &domain.AuthSnapshot{ProfileID: p.ID, Name: p.Name, Type: p.Type, Config: p.Config, SecretKeys: keys}
 		}
 	}
 
-	resolved, host, err := domain.TargetHostFor(spec.URL, vars)
+	host, err := s.checkTarget(ctx, q, a, spec.URL, vars)
 	if err != nil {
 		return domain.RunRequestSnapshot{}, err
 	}
+	snap.TargetHost = host
+	return snap, nil
+}
+
+// environmentSnapshot loads an environment as a snapshot (names of secret
+// variables only) plus its non-secret variables for resolving the target URL.
+func (s *Service) environmentSnapshot(ctx context.Context, a domain.Actor, envID *uint64) (*domain.EnvironmentSnapshot, map[string]string, error) {
+	vars := map[string]string{}
+	if envID == nil {
+		return nil, vars, nil
+	}
+	env, err := s.GetEnvironment(ctx, a, *envID)
+	if err != nil {
+		if errors.Is(err, domain.ErrNotFound) {
+			return nil, nil, domain.Invalid("environmentId", "environment not found in this workspace")
+		}
+		return nil, nil, err
+	}
+	es := &domain.EnvironmentSnapshot{ID: env.ID, Name: env.Name, Vars: map[string]string{}, SecretKeys: []string{}}
+	for _, v := range env.Variables {
+		if v.IsSecret {
+			es.SecretKeys = append(es.SecretKeys, v.Key)
+		} else if v.Value != nil {
+			es.Vars[v.Key] = *v.Value
+			vars[v.Key] = *v.Value
+		}
+	}
+	return es, vars, nil
+}
+
+func authSnapshot(p domain.AuthProfile) *domain.AuthSnapshot {
+	keys := make([]string, 0, len(p.Secrets))
+	for k := range p.Secrets {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+	return &domain.AuthSnapshot{ProfileID: p.ID, Name: p.Name, Type: p.Type, Config: p.Config, SecretKeys: keys}
+}
+
+// checkTarget applies the target guard and, when required, the workspace
+// allowlist to a URL template (resolved with the non-secret variables) and
+// returns its host. It is used for the request URL and for every token and
+// login URL, because all of them make the worker's k6 call out.
+func (s *Service) checkTarget(ctx context.Context, q *repository.Queries, a domain.Actor, rawURL string, vars map[string]string) (string, error) {
+	resolved, host, err := domain.TargetHostFor(rawURL, vars)
+	if err != nil {
+		return "", err
+	}
 	if _, err := s.runs.guard.CheckURL(ctx, resolved); err != nil {
-		return domain.RunRequestSnapshot{}, &domain.PolicyError{Code: "target_blocked", Message: err.Error()}
+		return "", &domain.PolicyError{Code: "target_blocked", Message: err.Error()}
 	}
 	if s.runs.policy.RequireAllowlist {
 		if _, err := q.GetVerifiedAllowlistEntry(ctx, repository.GetVerifiedAllowlistEntryParams{WorkspaceID: a.WorkspaceID, Host: host}); err != nil {
 			if repository.IsNotFound(err) {
-				return domain.RunRequestSnapshot{}, &domain.PolicyError{Code: "target_not_allowlisted",
+				return "", &domain.PolicyError{Code: "target_not_allowlisted",
 					Message: fmt.Sprintf("%s is not a verified host on this workspace's target allowlist", host)}
 			}
-			return domain.RunRequestSnapshot{}, fmt.Errorf("check allowlist: %w", err)
+			return "", fmt.Errorf("check allowlist: %w", err)
 		}
 	}
-	snap.TargetHost = host
-	return snap, nil
+	return host, nil
 }
 
 func (s *Service) resolveLoad(ctx context.Context, a domain.Actor, in domain.StartRunInput) (domain.RunLoadSnapshot, error) {
@@ -321,9 +354,21 @@ func (s *Service) SendRequest(ctx context.Context, a domain.Actor, requestID uin
 	if err != nil {
 		return domain.DebugResult{}, err
 	}
+	return s.runDebug(ctx, a, req, in.EnvironmentID, nil)
+}
+
+// runDebug stores a debug run for snap, queues it and waits for the worker's
+// result. audit, when set, runs in the same transaction as the insert.
+func (s *Service) runDebug(ctx context.Context, a domain.Actor, snap domain.RunRequestSnapshot, envID *uint64, audit func(q *repository.Queries) error) (domain.DebugResult, error) {
 	id := newPublicID()
-	err = s.store.Tx(ctx, func(q *repository.Queries) error {
-		return s.insertRun(ctx, q, a, domain.RunKindDebug, id, req, domain.RunLoadSnapshot{Thresholds: []domain.Threshold{}}, in.EnvironmentID)
+	err := s.store.Tx(ctx, func(q *repository.Queries) error {
+		if err := s.insertRun(ctx, q, a, domain.RunKindDebug, id, snap, domain.RunLoadSnapshot{Thresholds: []domain.Threshold{}}, envID); err != nil {
+			return err
+		}
+		if audit != nil {
+			return audit(q)
+		}
+		return nil
 	})
 	if err != nil {
 		return domain.DebugResult{}, err

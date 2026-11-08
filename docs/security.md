@@ -71,11 +71,24 @@ secret manager, not in git.
 | Audit `run.start` / `run.abort` | `service.StartRun` / `AbortRun` |
 | Live stream: membership checked before the WebSocket upgrade; cross-origin upgrades only from configured origins | `httpapi.streamRun` |
 
+## Implemented (phase 4)
+
+| Control | Where |
+| --- | --- |
+| **Token and login URLs are targets.** Every OAuth2 `tokenUrl`, login-flow request URL and cookie-session login URL goes through the same guard and allowlist as the request URL, before anything is queued (runs, sends and Test auth). The refusal names the profile. At run time `--blacklist-ip` covers them too | `service.checkTarget`, `domain.AuthProfile.AuthURLs`, `TestGuardBlocksPrivateAuthURLs` |
+| **Credentials obtained at run time are masked by the engine.** An access token or session id only exists inside k6, so the worker's redactor cannot know it. The engine registers every acquired credential, refresh token and cookie a login sets, and masks them (plain, URL-encoded, base64) in everything it emits | `k6/engine/mask.js`, `debug.js` |
+| Acquisition exchanges shown by Test auth are also **scrubbed**: JSON fields whose names look like credentials (`*token*`, `*secret*`, `*passw*`, `session`, `jwt`, `api_key`, …) and `Set-Cookie` values become `***`, even when the engine did not extract them | `mask.scrubBody`, `scrubSetCookie` |
+| Error messages from failed token requests or logins contain the HTTP status and the OAuth `error` code only, never a response body | `tokens.parseOAuthResponse`, `extractCredential` (tested) |
+| Digest credentials are stripped from URLs before they reach debug output; the Basic-auth form of an OAuth2 client (`base64(id:secret)`) and digest `user:pass@` URLs are in the redactor | `request.stripUserInfo`, `runplan.Build` |
+| Secrets of every auth type (including free-form login-flow secrets) reach k6 only as `AAT_SECRET_A<n>` variables; `config.json` holds just the mapping | `runplan` (table test over all types) |
+| A failed login or token request is retried at most once per second per VU, so wrong credentials cannot hammer the auth server | `auth.js` cooldown |
+| A run whose credentials are wrong fails at setup with the reason instead of sending thousands of unauthenticated requests | `TestLoginFlowVariants` |
+| Test auth is an editor action, uses the guard and allowlist, and is audited (`auth_profile.test`) | `service.TestAuthProfile` |
+
 ## Planned, by phase
 
 | Requirement | Phase |
 | --- | --- |
-| Guard checks for token and login URLs (they run inside k6 and are already covered by `--blacklist-ip`) | 4 |
 | `k6 inspect` validation of user hooks; `script_errors` metric | 5 |
 | Allowlist DNS-TXT / HTTP-file verification (manual admin verification works now) | 8 |
 | CPU/memory limits for k6 (container runner); shared (Redis) rate limiter for multi-instance APIs | 8 |
@@ -95,5 +108,12 @@ secret manager, not in git.
 - **Targets that depend on templates** are limited to static hosts or non-secret environment
   variables, so the guard can check them. Requests a script sends itself (phase 5) are still
   enforced by `--blacklist-ip`.
+- **Dynamic credentials live in k6's memory.** With scope "once" the token acquired in `setup()`
+  is passed to the VUs through k6's setup data and, for OAuth2, may include a refresh token. It is
+  never written to disk or logs, but anything with access to the k6 process can read it. A user
+  script (phase 5) can read the credential it is given, like any secret of its workspace.
+- **Masking depends on knowing the value.** A response field that a login returns but the engine
+  does not extract is masked only by the key-name scrub in Test auth output; in a normal debug
+  Send the response body of the target API is shown as is (it is the thing being debugged).
 - **Load generation is the product.** The allowlist (production) and quotas are what keep it from
   being turned against third parties.

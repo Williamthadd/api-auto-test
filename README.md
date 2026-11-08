@@ -3,9 +3,11 @@
 Design API requests Postman-style (REST, GraphQL, WebSocket) and run **load, stress, spike and soak
 tests** against them with [k6](https://k6.io). Self-hostable: Go API + worker, React UI, MySQL, Redis.
 
-> Status: **phase 3 (web UI)**. Open the app, create an environment (for example
+> Status: **phase 4 (full auth)**. Open the app, create an environment (for example
 > `baseUrl = http://127.0.0.1:8090`, the local testbed), a folder and a request, **Send** it, then
-> start a **load test** and watch the live dashboard. Finished runs stay under **Runs**. Secrets are
+> start a **load test** and watch the live dashboard. All auth types work: static (bearer, basic,
+> API key, digest) and acquired at run time (OAuth2, login flows, cookie sessions) with automatic
+> refresh and a **Test auth** button. Finished runs stay under **Runs**. Secrets are
 > encrypted and write-only; the SSRF guard, quotas and the allowlist are enforced. The HTTP API is in
 > [docs/api.md](docs/api.md); the build plan is [docs/PROMPT.md](docs/PROMPT.md) §10.
 

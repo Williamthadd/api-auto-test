@@ -65,3 +65,15 @@ export function setHeader(headers, name, value) {
 export function appendQuery(url, key, value) {
   return buildUrl(url, [{ key, value, enabled: true }], (s) => s);
 }
+
+/** Adds user:pass@ to an http(s) URL (k6 reads digest credentials from the URL). */
+export function withUserInfo(url, user, pass) {
+  const i = url.indexOf('://');
+  if (i < 0) return url;
+  return `${url.slice(0, i + 3)}${encodeURIComponent(user)}:${encodeURIComponent(pass)}@${url.slice(i + 3)}`;
+}
+
+/** Removes any user:pass@ from a URL, for display in debug output. */
+export function stripUserInfo(url) {
+  return typeof url === 'string' ? url.replace(/^([a-z][a-z0-9+.-]*:\/\/)[^/?#@]*@/i, '$1') : url;
+}

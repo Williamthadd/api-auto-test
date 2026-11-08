@@ -28,7 +28,12 @@ cd testbed && go run . -addr :8090      # TESTBED_DEBUG=1 logs every request
 | `ANY /auth/apikey-query` | `?api_key=testbed-api-key` |
 | `GET /_testbed/requests?path=` | The last 5000 requests (method, path, query, status, Authorization, body ≤ 64 KiB) |
 | `POST /_testbed/reset` | Clears the request log and the items |
-| `/auth/digest`, `/oauth/*`, `/login`, `/session/*` | phase 4 |
+| `ANY /auth/digest` | HTTP Digest (RFC 7616, MD5, `qop=auth`) for `testuser` / `testpass`; nonces are signed and expire after 5 minutes |
+| `POST /oauth/token` | OAuth2: `client_credentials`, `password` and `refresh_token` grants (refresh tokens rotate and work once). Client auth in the form body or HTTP Basic |
+| `ANY /oauth/protected` | Bearer access token from `/oauth/token`; `401` when unknown or expired |
+| `POST /login?variant=json\|header\|cookie&ttl=N` | JSON `{username, password}` or form. Returns the session token in the JSON body (`token`, `expiresIn`), the `X-Auth-Token` header or a `session` cookie |
+| `ANY /session/protected` | Accepts the session token as `Authorization: Bearer`, `X-Auth-Token` or the `session` cookie; reports which one in `via` |
+| `GET /_testbed/auth-stats` | Counters for tests: token requests per grant, tokens issued, protected OK/401, distinct tokens and sessions seen, logins, digest challenges. Unlike the request log it is not bounded, so it survives heavy load runs |
 | `/graphql` (+ `graphql-transport-ws` subscription) | phase 6 |
 | `/ws/echo`, `/ws/auth`, `/ws/ticker` | phase 7 |
 
@@ -43,3 +48,7 @@ These deterministic credentials are **test-only**. They protect nothing and must
 | Bearer token | `testbed-token` |
 | Basic auth | `testuser` / `testpass` |
 | API key | `testbed-api-key` |
+| Digest, password grant, login | `testuser` / `testpass` |
+| OAuth client (tokens live 1 h) | `testbed-client` / `testbed-client-secret` |
+| OAuth client with **3 s** tokens | `testbed-short` / `testbed-short-secret` |
+| OAuth client whose tokens live 2 s but claim 1 h (exercises the retry after a 401) | `testbed-lying` / `testbed-lying-secret` |

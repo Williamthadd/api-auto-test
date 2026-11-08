@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import type { DebugResult } from '../../api/types';
+import type { DebugAuthStep, DebugResult } from '../../api/types';
 import { Alert, Badge, EmptyState, ErrorAlert, Spinner, TabList } from '../../components/ui';
 import { formatBytes, formatMs, prettyBody } from '../../lib/format';
 import { statusTone } from './methods';
@@ -67,6 +67,38 @@ function Body({
         </pre>
       )}
     </div>
+  );
+}
+
+function AuthSteps({ steps }: { steps: DebugAuthStep[] }) {
+  return (
+    <section aria-label="Authentication" className="flex flex-col gap-1 text-sm">
+      <h3 className="text-xs font-semibold tracking-wide text-zinc-500 uppercase">
+        Authentication
+      </h3>
+      <ul className="flex flex-col gap-1">
+        {steps.map((s, i) => (
+          <li key={i} className="flex flex-wrap items-center gap-x-2">
+            <Badge tone={s.ok ? 'ok' : 'error'}>{s.ok ? 'ok' : 'failed'}</Badge>
+            <span className="font-medium">{s.step}</span>
+            {s.method && s.url && (
+              <span className="font-mono text-[12px] break-all text-zinc-600 dark:text-zinc-400">
+                {s.method} {s.url}
+              </span>
+            )}
+            {s.status ? <span>→ {s.status}</span> : null}
+            {s.durationMs ? <span className="text-zinc-500">{formatMs(s.durationMs)}</span> : null}
+            {s.expiresInSec ? (
+              <span className="text-zinc-500">token valid for {s.expiresInSec} s</span>
+            ) : null}
+            {s.ttlSeconds ? (
+              <span className="text-zinc-500">refreshed every {s.ttlSeconds} s</span>
+            ) : null}
+            {s.message && <span className="text-red-700 dark:text-red-400">{s.message}</span>}
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
 
@@ -148,6 +180,8 @@ export function ResponseViewer({
           </ul>
         </Alert>
       )}
+
+      {result.auth.length > 0 && <AuthSteps steps={result.auth} />}
 
       <TabList label="Response sections" tabs={tabs} value={tab} onChange={setTab} />
       <div role="tabpanel" id={`panel-Response sections-${tab}`} className="min-h-0">

@@ -56,7 +56,7 @@ docs/                architecture.md, security.md, decisions.md, licenses.md, re
 ```
 
 k6/engine/: `main.js` (entry; never generated), `vars.js` `random.js` `jsonpath.js` `checks.js`
-`request.js` (portable, Node-tested), `auth.js` `protocols/rest.js` `debug.js` (k6-only).
+`request.js` `tokens.js` `mask.js` (portable, Node-tested), `auth.js` `protocols/rest.js` `debug.js` (k6-only).
 
 ## Commands
 
@@ -112,6 +112,9 @@ MySQL 3307, Redis 6390. Vite proxies `/api` → API, so the browser sees one ori
   properties); `import type` for types; server state in TanStack Query, client state in Zustand;
   API responses are `unknown` until validated by a type guard; accessible markup (labels, native
   inputs, `role="status"`); dark mode via `dark` class on `<html>`.
+- **Auth**: every URL an auth profile calls (token, login) must pass `service.checkTarget` like the request
+  URL. Any credential the engine obtains at run time must be registered with the masker
+  (`mask.add`) before it can reach `emit`; add tests that scan output for it (`assertClean` in e2e).
 - **Engine (k6/engine)**: never string-build JS; all run data via `config.json`, secrets via
   `__ENV[config.*.secretEnv[name]]`. Keep `vars/random/jsonpath/checks/request.js` free of k6
   imports (Node tests). Security-relevant k6 settings belong on the CLI in `runplan`, not in

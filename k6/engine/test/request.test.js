@@ -1,6 +1,16 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { appendQuery, buildCookies, buildHeaders, buildUrl, formUrlEncoded, setDefaultHeader, setHeader } from '../request.js';
+import {
+  appendQuery,
+  buildCookies,
+  buildHeaders,
+  buildUrl,
+  formUrlEncoded,
+  setDefaultHeader,
+  setHeader,
+  stripUserInfo,
+  withUserInfo,
+} from '../request.js';
 
 const id = (s) => s;
 const upper = (s) => s.replace('{{v}}', 'V');
@@ -59,4 +69,23 @@ test('cookies and form bodies', () => {
     ),
     'a%20b=1%262&c=V',
   );
+});
+
+test('withUserInfo adds encoded credentials after the scheme', () => {
+  assert.equal(withUserInfo('http://h:8090/a?b=1', 'test user', 'p@ss:w/rd'), 'http://test%20user:p%40ss%3Aw%2Frd@h:8090/a?b=1');
+  assert.equal(withUserInfo('https://h/', 'u', 'p'), 'https://u:p@h/');
+  assert.equal(withUserInfo('not-a-url', 'u', 'p'), 'not-a-url');
+});
+
+test('stripUserInfo removes credentials and nothing else', () => {
+  assert.equal(stripUserInfo('http://u:p@h:8090/a?x=a@b#f'), 'http://h:8090/a?x=a@b#f');
+  assert.equal(stripUserInfo('https://token@h/'), 'https://h/');
+  assert.equal(stripUserInfo('http://h/a@b'), 'http://h/a@b');
+  assert.equal(stripUserInfo('http://h/?email=a@b.c'), 'http://h/?email=a@b.c');
+  assert.equal(stripUserInfo(undefined), undefined);
+});
+
+test('withUserInfo and stripUserInfo are inverses for display', () => {
+  const url = 'http://h:1/p?q=1';
+  assert.equal(stripUserInfo(withUserInfo(url, 'a b', 'c@d')), url);
 });

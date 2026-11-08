@@ -2,8 +2,7 @@
 
 import http from 'k6/http';
 import encoding from 'k6/encoding';
-import { applyAuth } from '../auth.js';
-import { buildCookies, buildHeaders, buildUrl, formUrlEncoded, setDefaultHeader } from '../request.js';
+import { buildCookies, buildHeaders, buildUrl, formUrlEncoded, setDefaultHeader, withUserInfo } from '../request.js';
 
 function buildBody(r, resolve, headers) {
   switch (r.bodyType) {
@@ -36,23 +35,42 @@ function buildBody(r, resolve, headers) {
   }
 }
 
-/** Sends the configured request once and returns the k6 response. */
-export function sendRest(config, resolver, authSecret) {
+/**
+ * Sends the configured request once and returns the k6 response. `auth` is the
+ * VU's auth runtime (auth.js); it adds credentials to the request first.
+ * opts.tolerate401: this attempt will be retried after a 401, so k6 should not
+ * count that first 401 as a failed request.
+ */
+export function sendRest(config, resolver, auth, opts = {}) {
   const r = config.request;
   const { resolve } = resolver;
   const headers = buildHeaders(r.headers, resolve);
-  const req = { url: buildUrl(resolve(r.url), r.queryParams, resolve), headers };
+  const req = {
+    url: buildUrl(resolve(r.url), r.queryParams, resolve),
+    headers,
+    cookies: buildCookies(r.cookies, resolve),
+    digest: null,
+  };
   const body = buildBody(r, resolve, headers);
-  applyAuth(config.auth, authSecret, resolve, req);
+  auth.apply(req);
 
   const settings = r.settings || {};
   const params = {
     headers: req.headers,
-    cookies: buildCookies(r.cookies, resolve),
+    cookies: req.cookies,
     timeout: `${settings.timeoutMs || 30000}ms`,
     redirects: settings.followRedirects === false ? 0 : (settings.maxRedirects ?? 10),
     tags: { name: r.name },
     responseType: config.needsBody ? 'text' : 'none',
   };
-  return http.request(r.method, req.url, body, params);
+  if (opts.tolerate401) {
+    params.responseCallback = http.expectedStatuses({ min: 200, max: 399 }, 401);
+  }
+  let url = req.url;
+  if (req.digest) {
+    // k6 reads digest credentials from the URL; debug output strips them again.
+    params.auth = 'digest';
+    url = withUserInfo(url, req.digest.user, req.digest.pass);
+  }
+  return http.request(r.method, url, body, params);
 }

@@ -28,6 +28,7 @@ function result(over: Partial<DebugResult> = {}): DebugResult {
       timings: { duration: 3.2, waiting: 2.1 },
     },
     checks: [{ name: 'status is 2xx', passed: true }],
+    auth: [],
     logs: [],
     warnings: [],
     ...over,
@@ -114,5 +115,56 @@ describe('ResponseViewer', () => {
   it('shows progress while sending', () => {
     render(<ResponseViewer result={undefined} pending error={null} />);
     expect(screen.getByRole('status')).toHaveTextContent('Sending');
+  });
+});
+
+describe('ResponseViewer authentication steps', () => {
+  it('lists how the credential was obtained, without any credential', () => {
+    render(
+      <ResponseViewer
+        result={result({
+          auth: [
+            {
+              step: 'oauth2 client_credentials',
+              method: 'POST',
+              url: 'http://127.0.0.1:8090/oauth/token',
+              status: 200,
+              durationMs: 3.2,
+              ok: true,
+              expiresInSec: 3600,
+            },
+            { step: 'retry after 401', ok: true },
+          ],
+        })}
+        pending={false}
+        error={null}
+      />,
+    );
+    const section = screen.getByRole('region', { name: 'Authentication' });
+    expect(section).toHaveTextContent('oauth2 client_credentials');
+    expect(section).toHaveTextContent('POST http://127.0.0.1:8090/oauth/token');
+    expect(section).toHaveTextContent('→ 200');
+    expect(section).toHaveTextContent('token valid for 3600 s');
+    expect(section).toHaveTextContent('retry after 401');
+  });
+
+  it('shows why an acquisition failed', () => {
+    render(
+      <ResponseViewer
+        result={result({
+          auth: [{ step: 'login', ok: false, status: 401, message: 'login answered HTTP 401' }],
+        })}
+        pending={false}
+        error={null}
+      />,
+    );
+    const section = screen.getByRole('region', { name: 'Authentication' });
+    expect(section).toHaveTextContent('failed');
+    expect(section).toHaveTextContent('login answered HTTP 401');
+  });
+
+  it('shows no authentication section for static credentials', () => {
+    render(<ResponseViewer result={result()} pending={false} error={null} />);
+    expect(screen.queryByRole('region', { name: 'Authentication' })).not.toBeInTheDocument();
   });
 });
