@@ -284,7 +284,7 @@ func FromLookup(lookup LookupFunc) (Config, error) {
 		def  int64
 		max  int64
 	}{
-		{"WORKER_LOAD_SLOTS", &cfg.WorkerLoadSlots, 2, 64},
+		{"WORKER_LOAD_SLOTS", &cfg.WorkerLoadSlots, 5, 64},
 		{"WORKER_DEBUG_SLOTS", &cfg.WorkerDebugSlots, 4, 64},
 	} {
 		v, err := parsePositiveInt(get(n.name), n.name, n.def)

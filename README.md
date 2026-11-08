@@ -75,6 +75,12 @@ Every preset can be changed:
 - **Think time:** a random pause between iterations, to imitate a user reading between requests.
 - **Graceful stop:** how long running iterations may finish after the test ends.
 
+You can run several load tests at the same time: up to 5 per workspace by default
+(`maxConcurrentRuns`), on the same request or on different ones. Start each one from its request; every
+run has its own live dashboard, and all of them are listed under **Runs**. One worker executes 5 at
+once (`WORKER_LOAD_SLOTS`); past that, runs wait in the queue. Together they add up on the target and
+on the machine running k6, so size them accordingly.
+
 A run over the workspace quota (VUs, duration, concurrent runs, runs per day) is rejected, and the
 error names the limit that was hit. Quotas are stored per workspace (`workspace_quotas`). Runs can also be started
 through the API (see the example above and [docs/api.md](docs/api.md)).

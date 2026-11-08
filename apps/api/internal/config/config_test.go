@@ -128,7 +128,7 @@ func TestFromLookup(t *testing.T) {
 				if c.AllowPrivateTargets || !c.RequireAllowlist || c.RunsDisabled {
 					t.Errorf("production policy = private %v allowlist %v disabled %v", c.AllowPrivateTargets, c.RequireAllowlist, c.RunsDisabled)
 				}
-				if c.WorkerLoadSlots != 2 || c.WorkerDebugSlots != 4 || c.DebugTimeout != 30*time.Second || c.K6Binary != "k6" {
+				if c.WorkerLoadSlots != 5 || c.WorkerDebugSlots != 4 || c.DebugTimeout != 30*time.Second || c.K6Binary != "k6" {
 					t.Errorf("worker defaults = %+v", c)
 				}
 				if c.Limits.MaxDebugBodyBytes != 256<<10 || c.Limits.MaxDebugBinaryBytes != 4<<20 || c.Limits.MaxRunLogLines != 2000 {

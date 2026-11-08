@@ -37,7 +37,7 @@ func TestWorkspacesAndMembersIntegration(t *testing.T) {
 		t.Fatalf("workspace = %+v", w)
 	}
 	q := get[domain.Quota](api, "alice", ws+"/quota")
-	if q.MaxVUs != 100 || q.MaxDurationSec != 600 || q.MaxConcurrentRuns != 1 || q.MaxRunsPerDay != 50 {
+	if q.MaxVUs != 100 || q.MaxDurationSec != 600 || q.MaxConcurrentRuns != 5 || q.MaxRunsPerDay != 50 {
 		t.Errorf("default quota = %+v", q)
 	}
 	api.do("alice", http.MethodPut, ws, map[string]string{"name": "Renamed"}).expect(http.StatusOK)

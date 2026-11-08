@@ -561,3 +561,12 @@ partly. The UI shows a PDF in an inline frame from a `data:` URL, which keeps th
 function of the response; any other binary gets a download button that creates its object URL only
 on click, under the name the server sent in `Content-Disposition`. Not done: Office files preview
 (download only), and documents above 8 MiB.
+
+## Concurrent load tests (follow-up)
+
+**D93. Five load tests at once by default.** The engine already isolated runs (own directory, no k6
+REST port, per-run events and abort), so only limits changed: `workspace_quotas.max_concurrent_runs`
+defaults to 5 (migration `000006`, which also moves workspaces still at the old default of 1), and
+`WORKER_LOAD_SLOTS` defaults to 5 so those runs execute together instead of queueing. The quota is
+still enforced under the row lock and refuses a run above the limit. The local runner has no CPU or
+memory limits, so an operator on a small machine should lower the slots.

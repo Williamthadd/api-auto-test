@@ -13,7 +13,7 @@ import {
 } from './loadModel';
 import { must } from '../../test/must';
 
-const defaultQuota = { maxVus: 100, maxDurationSec: 600, maxConcurrentRuns: 1, maxRunsPerDay: 50 };
+const defaultQuota = { maxVus: 100, maxDurationSec: 600, maxConcurrentRuns: 5, maxRunsPerDay: 50 };
 
 describe('presets', () => {
   it.each(PRESETS.map((p) => [p.kind] as const))('%s fits the default workspace quota', (kind) => {
