@@ -71,7 +71,7 @@ Base path: `/api/v1`. Every resource lives under a workspace:
 | `GET /workspaces/{w}/datasets/{id}/preview?limit=` | viewer | up to 100 rows (default 20) |
 | `POST /workspaces/{w}/requests/{id}/send` | editor | debug Send (synchronous): `{environmentId?, request?}`, where `request` is unsaved editor state; returns a `DebugResult` |
 | `POST /workspaces/{w}/runs` | editor | start a load test: `{requestId, environmentId?, loadProfileId \| load}`; returns `202` and the run |
-| `GET /workspaces/{w}/runs?kind=load\|debug&status=&requestId=&limit=&before=` | viewer | newest first; `nextBefore` cursor |
+| `GET /workspaces/{w}/runs?kind=load\|debug&status=&requestId=&limit=&before=` | viewer | newest first; `nextBefore` cursor. Items include `summary` (once finished) and the `load` name/spec, but not the request snapshot |
 | `GET /workspaces/{w}/runs/{runId}` | viewer | snapshots, status, exit code, and the summary once finished |
 | `GET /workspaces/{w}/runs/{runId}/metrics` | viewer | per-second samples |
 | `GET /workspaces/{w}/runs/{runId}/logs?after=&limit=` | viewer | captured logs (masked, bounded) |

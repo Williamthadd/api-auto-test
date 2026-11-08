@@ -53,7 +53,7 @@ domain    types + validation + errors; JSON tags = API shapes (docs/api.md)
 repository  sqlc-generated queries (queries/*.sql) + Store.Tx; every query scoped by workspace_id
 ```
 
-## Current state (phase 2)
+## Current state (phase 3)
 
 | Piece | Status |
 | --- | --- |
@@ -61,7 +61,7 @@ repository  sqlc-generated queries (queries/*.sql) + Store.Tx; every query scope
 | Worker | load and debug slots, claim → plan → isolated run dir → k6 → per-second aggregation → summary, with heartbeat, abort, timeout and a reaper |
 | Engine | `k6/engine`: REST, with auth none/bearer/basic/api_key, templates and built-ins, checks, think time, debug output |
 | Testbed | REST CRUD, slow/flaky/status/redirect endpoints, bearer/basic/API-key protected endpoints, request log |
-| Web | phase 0 shell. The request editor and dashboards arrive in phase 3 |
+| Web | collections tree (drag-and-drop), REST request editor (params, headers, body, auth, checks, settings), environments and auth-profile managers, debug Send with response viewer, Load Test panel with presets, live dashboard (WebSocket), run history and detail ([decisions](decisions.md) D53–D62) |
 
 ### Inside a run (worker)
 

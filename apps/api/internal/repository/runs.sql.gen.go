@@ -9,6 +9,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"strings"
 	"time"
 
 	dbtypes "github.com/williamthadd/api-auto-test/apps/api/internal/repository/dbtypes"
@@ -453,6 +454,63 @@ func (q *Queries) ListRunMetrics(ctx context.Context, runID uint64) ([]RunMetric
 			&i.DataRecv,
 			&i.StatusCodes,
 			&i.Extra,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listRunSummaries = `-- name: ListRunSummaries :many
+SELECT run_id, total_requests, failed_requests, error_rate, avg_rps, max_vus, dur_avg_ms, dur_p50_ms, dur_p90_ms, dur_p95_ms, dur_p99_ms, dur_max_ms, data_sent_bytes, data_recv_bytes, thresholds_result, checks, status_codes, raw_summary FROM run_summaries WHERE run_id IN (/*SLICE:run_ids*/?)
+`
+
+// Summaries for a page of runs already filtered by workspace (ListRuns).
+func (q *Queries) ListRunSummaries(ctx context.Context, runIds []uint64) ([]RunSummary, error) {
+	query := listRunSummaries
+	var queryParams []interface{}
+	if len(runIds) > 0 {
+		for _, v := range runIds {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:run_ids*/?", strings.Repeat(",?", len(runIds))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:run_ids*/?", "NULL", 1)
+	}
+	rows, err := q.db.QueryContext(ctx, query, queryParams...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []RunSummary{}
+	for rows.Next() {
+		var i RunSummary
+		if err := rows.Scan(
+			&i.RunID,
+			&i.TotalRequests,
+			&i.FailedRequests,
+			&i.ErrorRate,
+			&i.AvgRps,
+			&i.MaxVus,
+			&i.DurAvgMs,
+			&i.DurP50Ms,
+			&i.DurP90Ms,
+			&i.DurP95Ms,
+			&i.DurP99Ms,
+			&i.DurMaxMs,
+			&i.DataSentBytes,
+			&i.DataRecvBytes,
+			&i.ThresholdsResult,
+			&i.Checks,
+			&i.StatusCodes,
+			&i.RawSummary,
 		); err != nil {
 			return nil, err
 		}

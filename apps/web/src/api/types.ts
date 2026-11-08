@@ -1,0 +1,379 @@
+// TypeScript mirror of the JSON contract in docs/api.md and the Go types in
+// apps/api/internal/domain. Keep the two in sync: the Go JSON tags are the source.
+
+export type Role = 'owner' | 'editor' | 'viewer';
+
+export interface Timestamps {
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface User {
+  id: number;
+  email: string;
+  name: string;
+  isAdmin: boolean;
+  createdAt: string;
+}
+
+export interface Workspace extends Timestamps {
+  id: number;
+  name: string;
+  role: Role;
+}
+
+export interface Me {
+  user: User;
+  workspaces: Workspace[];
+}
+
+export interface Quota {
+  maxVus: number;
+  maxDurationSec: number;
+  maxConcurrentRuns: number;
+  maxRunsPerDay: number;
+}
+
+// --- collections and requests ---------------------------------------------
+
+export type Protocol = 'rest' | 'graphql' | 'websocket';
+export type BodyType = 'none' | 'json' | 'raw' | 'form_urlencoded' | 'multipart' | 'binary';
+export type AuthMode = 'inherit' | 'none' | 'profile';
+
+export interface KV {
+  key: string;
+  value: string;
+  enabled: boolean;
+}
+
+export interface FormField {
+  key: string;
+  type: 'text' | 'file';
+  value?: string;
+  enabled: boolean;
+  fileName?: string;
+  contentType?: string;
+  contentBase64?: string;
+}
+
+export interface Check {
+  type: string;
+  name?: string;
+  statuses?: number[];
+  min?: number;
+  max?: number;
+  maxMs?: number;
+  contains?: string;
+  path?: string;
+  equals?: unknown;
+}
+
+export interface RequestSettings {
+  timeoutMs: number;
+  followRedirects: boolean;
+  maxRedirects: number;
+  graphqlMethod: string;
+}
+
+/** The editable definition of a request (PUT replaces all of it). */
+export interface RequestSpec {
+  name: string;
+  protocol: Protocol;
+  method: string;
+  url: string;
+  queryParams: KV[];
+  headers: KV[];
+  cookies: KV[];
+  bodyType: BodyType;
+  body: string | null;
+  form: FormField[];
+  /** GraphQL and WebSocket definitions are edited in later phases; they round-trip untouched. */
+  graphql: unknown;
+  ws: unknown;
+  checks: Check[];
+  settings: RequestSettings;
+  insecureSkipTlsVerify: boolean;
+  authMode: AuthMode;
+  authProfileId: number | null;
+  hooksScript: string | null;
+}
+
+export interface StoredRequest extends RequestSpec, Timestamps {
+  id: number;
+  collectionId: number;
+  sortOrder: number;
+}
+
+export interface RequestSummary {
+  id: number;
+  collectionId: number;
+  name: string;
+  protocol: Protocol;
+  method: string;
+  sortOrder: number;
+}
+
+export interface CollectionSpec {
+  name: string;
+  authProfileId: number | null;
+  hooksScript: string | null;
+}
+
+export interface Collection extends CollectionSpec, Timestamps {
+  id: number;
+  parentId: number | null;
+  sortOrder: number;
+}
+
+export interface CollectionTree {
+  collections: Collection[];
+  requests: RequestSummary[];
+}
+
+// --- environments and auth profiles ---------------------------------------
+
+export interface Variable {
+  key: string;
+  /** Absent for secrets: values are write-only. */
+  value?: string;
+  isSecret: boolean;
+  hasValue?: boolean;
+}
+
+export interface Environment extends Timestamps {
+  id: number;
+  name: string;
+  variables: Variable[];
+}
+
+export interface VariableInput {
+  key: string;
+  /** null on a secret keeps the stored value. */
+  value: string | null;
+  isSecret: boolean;
+}
+
+export interface EnvironmentInput {
+  name: string;
+  variables: VariableInput[];
+}
+
+export type AuthType =
+  | 'none'
+  | 'bearer'
+  | 'basic'
+  | 'digest'
+  | 'api_key'
+  | 'oauth2_client_credentials'
+  | 'oauth2_password'
+  | 'login_flow'
+  | 'cookie_session';
+
+export interface AuthProfile extends Timestamps {
+  id: number;
+  name: string;
+  type: AuthType;
+  config: Record<string, unknown>;
+  secrets: Record<string, { hasValue: boolean }>;
+}
+
+export interface AuthProfileInput {
+  name: string;
+  type: AuthType;
+  config: Record<string, unknown>;
+  /** A string sets the value, null deletes it, an absent key keeps it. */
+  secrets: Record<string, string | null>;
+}
+
+// --- load profiles and runs -----------------------------------------------
+
+export type LoadKind = 'load' | 'stress' | 'spike' | 'soak' | 'custom';
+
+export interface Stage {
+  durationSec: number;
+  target: number;
+}
+
+export interface ThinkTime {
+  minMs: number;
+  maxMs: number;
+}
+
+export interface LoadSpec {
+  executor: string;
+  vus?: number;
+  durationSec?: number;
+  startVus?: number;
+  stages?: Stage[];
+  rate?: number;
+  startRate?: number;
+  timeUnitSec?: number;
+  preAllocatedVus?: number;
+  maxVus?: number;
+  iterations?: number;
+  maxDurationSec?: number;
+  thinkTime: ThinkTime;
+  gracefulStopSec?: number;
+}
+
+export interface Threshold {
+  metric: string;
+  stat: string;
+  op: '<' | '<=' | '>' | '>=';
+  value: number;
+  abortOnFail: boolean;
+}
+
+export interface LoadProfileSpec {
+  name: string;
+  kind: LoadKind;
+  spec: LoadSpec;
+  thresholds: Threshold[];
+}
+
+export interface LoadProfile extends LoadProfileSpec, Timestamps {
+  id: number;
+}
+
+export type RunKind = 'load' | 'debug';
+export type RunStatus = 'queued' | 'running' | 'passed' | 'failed' | 'aborted' | 'error';
+
+export interface DurationStats {
+  avg: number;
+  p50: number;
+  p90: number;
+  p95: number;
+  p99: number;
+  max: number;
+}
+
+export interface ThresholdResult {
+  metric: string;
+  expression: string;
+  ok: boolean;
+}
+
+export interface CheckSummary {
+  name: string;
+  passes: number;
+  fails: number;
+}
+
+export interface RunSummary {
+  totalRequests: number;
+  failedRequests: number;
+  errorRate: number;
+  avgRps: number;
+  maxVus: number;
+  durationMs: DurationStats;
+  dataSentBytes: number;
+  dataReceivedBytes: number;
+  thresholds: ThresholdResult[];
+  checks: CheckSummary[];
+  statusCodes: Record<string, number>;
+}
+
+export interface Run {
+  id: string;
+  kind: RunKind;
+  status: RunStatus;
+  requestId: number | null;
+  environmentId: number | null;
+  loadProfileId: number | null;
+  targetHost: string;
+  exitCode: number | null;
+  error?: string;
+  createdBy: number;
+  queuedAt: string;
+  startedAt: string | null;
+  finishedAt: string | null;
+  abortRequested: boolean;
+  logLinesDropped: number;
+  requestName: string;
+  load?: {
+    loadProfileId: number | null;
+    name: string;
+    kind: LoadKind;
+    spec: LoadSpec;
+    thresholds: Threshold[];
+  };
+  summary?: RunSummary;
+}
+
+export interface RunPage {
+  items: Run[];
+  nextBefore: number | null;
+}
+
+export interface MetricSample {
+  t: number;
+  vus: number;
+  requests: number;
+  failed: number;
+  rps: number;
+  avgMs: number;
+  p95Ms: number;
+  errorRate: number;
+  checksPassed: number;
+  checksFailed: number;
+  dataSent: number;
+  dataReceived: number;
+  statusCodes?: Record<string, number>;
+}
+
+export interface RunLog {
+  seq: number;
+  tOffsetMs: number;
+  level: string;
+  source: string;
+  message: string;
+}
+
+export type RunEvent =
+  | { type: 'status'; run: Run }
+  | { type: 'metrics'; samples: MetricSample[] }
+  | { type: 'log'; logs: RunLog[] };
+
+// --- debug send -----------------------------------------------------------
+
+export interface DebugRequest {
+  method: string;
+  url: string;
+  headers: Record<string, string[]>;
+  body: string;
+  bodyTruncated: boolean;
+}
+
+export interface DebugResponse {
+  status: number;
+  proto: string;
+  headers: Record<string, string[]>;
+  body: string;
+  bodyBytes: number;
+  bodyTruncated: boolean;
+  timings: Record<string, number>;
+  error?: string;
+  errorCode?: number;
+}
+
+export interface DebugCheck {
+  name: string;
+  passed: boolean;
+}
+
+export interface DebugResult {
+  runId: string;
+  status: RunStatus;
+  durationMs: number;
+  request: DebugRequest | null;
+  response: DebugResponse | null;
+  checks: DebugCheck[];
+  logs: string[];
+  warnings: string[];
+  error?: string;
+}
+
+export interface SendInput {
+  environmentId?: number | null;
+  request?: RequestSpec;
+}

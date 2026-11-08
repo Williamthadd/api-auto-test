@@ -321,3 +321,59 @@ stub.
 binary, MySQL, Redis and the testbed. They skip unless k6 and `AAT_TEST_TESTBED_URL` are
 available. CI builds k6 and runs the testbed binary in the background. The testbed keeps a
 bounded request log (`/_testbed/requests`) so tests can check what the target actually received.
+
+## Phase 3 — frontend core
+
+**D53. Routing and state.** react-router (URL = state for navigation) so a reload lands on the same
+page: `/w/:workspaceId`, `…/r/:requestId`, `…/r/:requestId/load`, `…/runs`, `…/runs/:runId`.
+Server data lives in TanStack Query; client-only state in one Zustand store
+(`store/workspace-ui.ts`). Unsaved request edits ("drafts") and open tabs are kept **in memory**:
+they survive navigation but not a reload, and a `beforeunload` prompt warns while drafts exist.
+Only the selected environment per workspace is persisted (localStorage) as a per-viewer
+convenience. A selector must never return a fresh `[]`/`{}` fallback (it loops forever); the shell
+test guards this.
+
+**D54. A request is edited as a draft of the full `RequestSpec`.** `specOf()` copies exactly the
+editable fields, because the API rejects unknown fields. Save is `PUT` of the whole spec
+(empty scratch rows removed). **Send uses the draft** (the API's `request` override), so you can
+try an edit before saving; **load runs use the saved request**, so the Load test panel asks you to
+save first rather than silently writing changes.
+
+**D55. Secrets in the UI are write-only.** Environment and auth-profile forms never receive a secret
+value; they show "stored" and send `value: null` / omit the key for an untouched secret, so
+secrets never travel back unchanged. A browser check confirms the value is not in the DOM after
+saving. New requests default to `{{baseUrl}}/` because the server rejects an empty URL.
+
+**D56. Response validation is shallow on purpose.** `api/parse.ts` checks the top-level shape the UI
+depends on and normalizes Go's `null` slices to `[]`; deeper fields trust the same-origin API whose
+types in `api/types.ts` mirror the Go JSON tags. The Go domain stays the source of truth.
+
+**D57. Load test form.** Presets (load, stress, spike, soak, custom) are sized to the **default
+workspace quota** (100 VUs, 10 min) so they start unchanged. The form edits `constant-vus`,
+`ramping-vus` and `constant-arrival-rate`; the API also supports the iteration executors, which
+the UI will not offer until there is a need. Runs are started with an inline `load` spec (a
+snapshot); "Save as load profile" and "start from a saved profile" are conveniences. Quota excesses
+are named in the form before the request, and again from the server if they slip through.
+
+**D58. Live dashboard.** Active runs stream over the WebSocket; the reducer keys samples by second
+and logs by `seq`, so the history the server resends on every connect never duplicates points.
+Reconnects back off 1, 2, 4, 8 s (5 attempts), then the page polls every 5 s. Finished runs are
+read from REST, so reload and history use the same view. Logs are not streamed by the server, so
+the page polls them while a run is active. Charts use Recharts (SVG; works in jsdom tests), with
+animation off so a live view does not re-animate each second.
+
+**D59. Run list items carry the summary and load name** (one extra batched query) so the history
+table needs no request per row; they still omit the full request snapshot.
+
+**D60. Drag and drop and menus.** Folders and requests can be dragged (drop on a folder appends;
+drop on a request takes its place). Every move is also available from the "⋯" menu (Move up/down,
+Move to top level) so nothing depends on dragging. Positions follow the API: an index in the
+sibling list after the moved item is removed.
+
+**D61. The worker prefers the pinned `./bin/k6`** when `K6_BIN` is unset, then falls back to PATH, and
+logs the k6 version (warning when it is not v1.x). A system k6 v2 had silently been picked up from
+PATH, which the engine was not verified against.
+
+**D62. Browser verification is a scripted run in a real Chrome** (kept outside the repo). It found
+four bugs unit tests missed (a selector loop in the tab bar, a modal that focused its close button,
+a form that went blank after create, selects stretched to full width), each now covered by a test.

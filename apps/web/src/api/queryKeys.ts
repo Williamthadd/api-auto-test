@@ -1,0 +1,19 @@
+import type { RunListFilter } from './endpoints';
+
+/** TanStack Query keys. Everything workspace-scoped starts with ['ws', id]. */
+export const qk = {
+  me: ['me'] as const,
+  workspace: (ws: number) => ['ws', ws] as const,
+  quota: (ws: number) => ['ws', ws, 'quota'] as const,
+  tree: (ws: number) => ['ws', ws, 'tree'] as const,
+  request: (ws: number, id: number) => ['ws', ws, 'request', id] as const,
+  environments: (ws: number) => ['ws', ws, 'environments'] as const,
+  authProfiles: (ws: number) => ['ws', ws, 'auth-profiles'] as const,
+  loadProfiles: (ws: number) => ['ws', ws, 'load-profiles'] as const,
+  datasets: (ws: number) => ['ws', ws, 'datasets'] as const,
+  runs: (ws: number, f?: RunListFilter) =>
+    f ? (['ws', ws, 'runs', f] as const) : (['ws', ws, 'runs'] as const),
+  run: (ws: number, id: string) => ['ws', ws, 'run', id] as const,
+  runMetrics: (ws: number, id: string) => ['ws', ws, 'run', id, 'metrics'] as const,
+  runLogs: (ws: number, id: string) => ['ws', ws, 'run', id, 'logs'] as const,
+};

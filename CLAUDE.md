@@ -10,7 +10,7 @@ Work proceeds in the phases of PROMPT.md §10; after each phase: tests + lint gr
   for all queries, Redis (go-redis v9) for queue + pub/sub, `log/slog`, golang-migrate
   (migrations embedded in the binaries).
 - **Frontend** (`apps/web`): React 19 + TypeScript 6.0 (strict) + Vite 8, Tailwind CSS 4,
-  Zustand, TanStack Query; Vitest + Testing Library. Monaco + uPlot/Recharts arrive in later phases.
+  Zustand, TanStack Query; Vitest + Testing Library. Recharts for charts; Monaco arrives with scripts (phase 5).
 - **Engine**: k6 binary spawned by the worker (local runner behind a `Runner` interface; Docker/K8s later).
 - **Dev infra**: docker compose (`deploy/docker-compose.yml`): MySQL, Redis, testbed.
 
@@ -44,7 +44,10 @@ apps/api/            Go module github.com/williamthadd/api-auto-test/apps/api
   internal/version   build metadata
   migrations/        NNNNNN_name.{up,down}.sql (embedded via migrations.go)
   sqlc.yaml          sqlc config (schema = migrations/)
-apps/web/src/        api/ (fetch client + typed endpoints), components/, features/, store/, test/
+apps/web/src/        api/ (fetch client, types mirroring the Go JSON, parse guards, typed endpoints, query keys)
+                     components/ (ui primitives, Menu), lib/ (tree math, template tokenizer, formatting)
+                     features/ (shell, collections, requests, environments, auth-profiles, load, runs, workspace)
+                     store/ (theme, workspace-ui), test/ (routeFetch/renderApp helpers)
 k6/engine/           fixed k6 engine scripts (phase 2)
 testbed/             Go module: local target server for integration tests (stdlib net/http)
 deploy/              docker-compose.yml, docker/*.Dockerfile
@@ -99,6 +102,12 @@ MySQL 3307, Redis 6390. Vite proxies `/api` → API, so the browser sees one ori
 - **Migrations**: never edit an applied migration — add a new pair. Every up has a down; numbering
   is contiguous (enforced by a test). Base schema is `000001_init` (from docs/reference/schema.sql);
   `000002`/`000003` extend it. Nullable JSON columns map to `dbtypes.NullJSON`.
+- **Web UI rules**: types in `api/types.ts` mirror the Go JSON tags; add a `parse*` guard for every new
+  response and normalize Go `null` lists to `[]`. Zustand selectors must return stable references (no
+  `?? []` inside the selector). Secrets are write-only in forms (send `null`/omit to keep). Anything that
+  persists a server entity then selects it must write it to the query cache first (a refetch is async).
+  Components that show server errors use `ErrorAlert`. Test with `routeFetch` + `renderApp`; run the
+  real flow in a browser for UI changes (D62).
 - **Web**: strict TS (`noUncheckedIndexedAccess`, `erasableSyntaxOnly` — no enums/parameter
   properties); `import type` for types; server state in TanStack Query, client state in Zustand;
   API responses are `unknown` until validated by a type guard; accessible markup (labels, native

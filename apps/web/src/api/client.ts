@@ -2,28 +2,54 @@
 export const API_BASE = '/api/v1';
 
 /** Error thrown for any failed API call. `status` is 0 when the server could not be reached. */
+export interface FieldError {
+  field: string;
+  message: string;
+}
+
 export class ApiError extends Error {
   readonly status: number;
   readonly code: string;
   readonly requestId: string | undefined;
+  /** Per-field validation messages (400 validation_failed); empty otherwise. */
+  readonly fields: readonly FieldError[];
 
   constructor(
     message: string,
     status: number,
     code: string,
     requestId?: string,
-    options?: ErrorOptions,
+    options?: ErrorOptions & { fields?: readonly FieldError[] },
   ) {
     super(message, options);
     this.name = 'ApiError';
     this.status = status;
     this.code = code;
     this.requestId = requestId;
+    this.fields = options?.fields ?? [];
   }
 }
 
 interface ErrorEnvelope {
-  error: { code: string; message: string; requestId?: string };
+  error: {
+    code: string;
+    message: string;
+    requestId?: string;
+    fields?: FieldError[];
+  };
+}
+
+function fieldErrors(v: unknown): FieldError[] {
+  if (!Array.isArray(v)) return [];
+  return (v as unknown[]).filter(
+    (f): f is FieldError =>
+      typeof f === 'object' &&
+      f !== null &&
+      'field' in f &&
+      typeof f.field === 'string' &&
+      'message' in f &&
+      typeof f.message === 'string',
+  );
 }
 
 function isErrorEnvelope(v: unknown): v is ErrorEnvelope {
@@ -65,6 +91,7 @@ export async function apiFetch(path: string, init?: RequestInit): Promise<unknow
         res.status,
         body.error.code,
         body.error.requestId ?? requestId,
+        { fields: fieldErrors(body.error.fields) },
       );
     }
     // No JSON envelope: typically the dev proxy failing to reach the API.

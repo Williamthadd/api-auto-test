@@ -73,6 +73,10 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
 -- name: GetRunSummary :one
 SELECT * FROM run_summaries WHERE run_id = ?;
 
+-- name: ListRunSummaries :many
+-- Summaries for a page of runs already filtered by workspace (ListRuns).
+SELECT * FROM run_summaries WHERE run_id IN (sqlc.slice('run_ids'));
+
 -- name: InsertRunLog :exec
 INSERT INTO run_logs (run_id, seq, t_offset_ms, level, source, vu, iteration, message) VALUES (?, ?, ?, ?, ?, ?, ?, ?);
 

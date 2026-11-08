@@ -3,11 +3,11 @@
 Design API requests Postman-style (REST, GraphQL, WebSocket) and run **load, stress, spike and soak
 tests** against them with [k6](https://k6.io). Self-hostable: Go API + worker, React UI, MySQL, Redis.
 
-> Status: **phase 2 (engine)**. Through the HTTP API ([docs/api.md](docs/api.md)) you can define
-> requests, environments with encrypted secrets, and auth profiles. You can **Send** a REST request
-> once through the k6 engine, or **run load tests** with live per-second metrics over a WebSocket,
-> thresholds, abort and summaries. The SSRF guard, quotas and the allowlist are enforced. The web
-> UI arrives in phase 3 (see [docs/PROMPT.md](docs/PROMPT.md) §10).
+> Status: **phase 3 (web UI)**. Open the app, create an environment (for example
+> `baseUrl = http://127.0.0.1:8090`, the local testbed), a folder and a request, **Send** it, then
+> start a **load test** and watch the live dashboard. Finished runs stay under **Runs**. Secrets are
+> encrypted and write-only; the SSRF guard, quotas and the allowlist are enforced. The HTTP API is in
+> [docs/api.md](docs/api.md); the build plan is [docs/PROMPT.md](docs/PROMPT.md) §10.
 
 ## Prerequisites
 
@@ -26,7 +26,10 @@ make dev
 This creates `.env` from `.env.example` if needed (and generates a local `APP_ENCRYPTION_KEY`),
 installs web dependencies, starts MySQL, Redis and the testbed in Docker, applies migrations, builds
 the Go binaries, then runs the API, worker and Vite dev server together. Ctrl-C stops all of them.
-In dev mode every request is authenticated as a local user who owns a "Dev Workspace". Try (uses `jq`):
+Open http://localhost:5173. In dev mode every request is authenticated as a local user who owns a
+"Dev Workspace". In the UI: ⚙ next to the environment picker → new environment with `baseUrl`; New
+folder → ⋯ → New request; set the URL to `{{baseUrl}}/items`; **Send** (Ctrl/⌘+Enter); Save; **Load
+test** → pick a preset → Start. The same through the API (uses `jq`):
 
 ```sh
 API=http://127.0.0.1:8088/api/v1/workspaces/1; J='Content-Type: application/json'

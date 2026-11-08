@@ -10,6 +10,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
@@ -45,15 +46,14 @@ func run() error {
 	logger := logging.New(os.Stdout, cfg.LogLevel, cfg.LogFormat).With("service", "worker")
 	slog.SetDefault(logger)
 
-	k6Path, err := exec.LookPath(cfg.K6Binary)
-	if err != nil && cfg.K6Binary == "k6" {
-		k6Path, err = exec.LookPath("./bin/k6") // `make tools` installs it here
-	}
+	k6Path, err := findK6(cfg.K6Binary)
 	if err != nil {
-		return fmt.Errorf("k6 binary %q not found (install it with `make tools` or set K6_BIN): %w", cfg.K6Binary, err)
-	}
-	if k6Path, err = filepath.Abs(k6Path); err != nil {
 		return err
+	}
+	k6Version := k6VersionOf(k6Path)
+	if !strings.HasPrefix(k6Version, "k6 v1.") {
+		logger.Warn("k6 is not a v1.x release; the engine is verified against the version pinned in the Makefile",
+			"k6", k6Path, "version", k6Version)
 	}
 	engineDir, err := filepath.Abs(cfg.EngineDir)
 	if err != nil {
@@ -109,7 +109,7 @@ func run() error {
 		}
 	}()
 
-	logger.Info("worker started", "worker_id", id, "version", version.Get().Version, "k6", k6Path,
+	logger.Info("worker started", "worker_id", id, "version", version.Get().Version, "k6", k6Path, "k6_version", k6Version,
 		"load_slots", cfg.WorkerLoadSlots, "debug_slots", cfg.WorkerDebugSlots, "allow_private_targets", cfg.AllowPrivateTargets)
 	err = w.Run(ctx)
 
@@ -120,6 +120,39 @@ func run() error {
 	}
 	logger.Info("stopped")
 	return err
+}
+
+// findK6 resolves the k6 binary. An explicit K6_BIN is used as given. When it
+// is left at the default, the pinned build from `make tools` (./bin/k6) wins
+// over whatever k6 happens to be on PATH, so a newer or older system k6
+// cannot silently change behavior.
+func findK6(configured string) (string, error) {
+	candidates := []string{configured}
+	if configured == "k6" {
+		candidates = []string{"./bin/k6", "k6"}
+	}
+	var last error
+	for _, c := range candidates {
+		p, err := exec.LookPath(c)
+		if err != nil {
+			last = err
+			continue
+		}
+		return filepath.Abs(p)
+	}
+	return "", fmt.Errorf("k6 binary %q not found (install it with `make tools` or set K6_BIN): %w", configured, last)
+}
+
+// k6VersionOf returns the first line of `k6 version`, or "unknown".
+func k6VersionOf(path string) string {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, path, "version").Output() //nolint:gosec // path was resolved from trusted config
+	if err != nil {
+		return "unknown"
+	}
+	line, _, _ := strings.Cut(string(out), "\n")
+	return strings.TrimSpace(line)
 }
 
 func workerID() string {

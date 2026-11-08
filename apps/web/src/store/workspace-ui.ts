@@ -1,0 +1,85 @@
+import { create } from 'zustand';
+import { createJSONStorage, persist } from 'zustand/middleware';
+import type { DebugResult, RequestSpec } from '../api/types';
+
+// Client state only. Server data lives in TanStack Query.
+//
+// Unsaved request edits (`drafts`) are kept in memory: they survive switching
+// tabs and pages, but not a browser reload. The selected environment per
+// workspace is persisted, as a per-viewer convenience.
+
+interface WorkspaceUIState {
+  /** Unsaved request definitions, by request id. Absent = no unsaved changes. */
+  drafts: Record<number, RequestSpec>;
+  setDraft: (requestId: number, spec: RequestSpec) => void;
+  clearDraft: (requestId: number) => void;
+
+  /** Open request tabs per workspace, in display order. */
+  openTabs: Record<string, number[]>;
+  openTab: (workspaceId: number, requestId: number) => void;
+  closeTab: (workspaceId: number, requestId: number) => void;
+
+  /** Result of the last debug Send, by request id (not persisted). */
+  lastSend: Record<number, DebugResult>;
+  setLastSend: (requestId: number, result: DebugResult) => void;
+
+  /** Selected environment per workspace (null = none). */
+  environmentByWorkspace: Record<string, number | null>;
+  setEnvironment: (workspaceId: number, environmentId: number | null) => void;
+}
+
+export const useWorkspaceUI = create<WorkspaceUIState>()(
+  persist(
+    (set) => ({
+      drafts: {},
+      setDraft: (requestId, spec) => {
+        set((s) => ({ drafts: { ...s.drafts, [requestId]: spec } }));
+      },
+      clearDraft: (requestId) => {
+        set((s) => ({
+          drafts: Object.fromEntries(
+            Object.entries(s.drafts).filter(([id]) => Number(id) !== requestId),
+          ),
+        }));
+      },
+
+      openTabs: {},
+      openTab: (workspaceId, requestId) => {
+        set((s) => {
+          const key = String(workspaceId);
+          const tabs = s.openTabs[key] ?? [];
+          if (tabs.includes(requestId)) return s;
+          return { openTabs: { ...s.openTabs, [key]: [...tabs, requestId] } };
+        });
+      },
+      closeTab: (workspaceId, requestId) => {
+        set((s) => {
+          const key = String(workspaceId);
+          const tabs = (s.openTabs[key] ?? []).filter((id) => id !== requestId);
+          return { openTabs: { ...s.openTabs, [key]: tabs } };
+        });
+      },
+
+      lastSend: {},
+      setLastSend: (requestId, result) => {
+        set((s) => ({ lastSend: { ...s.lastSend, [requestId]: result } }));
+      },
+
+      environmentByWorkspace: {},
+      setEnvironment: (workspaceId, environmentId) => {
+        set((s) => ({
+          environmentByWorkspace: {
+            ...s.environmentByWorkspace,
+            [String(workspaceId)]: environmentId,
+          },
+        }));
+      },
+    }),
+    {
+      name: 'aat.workspace-ui',
+      storage: createJSONStorage(() => localStorage),
+      // Only the environment choice is persisted; the rest is in-memory.
+      partialize: (s) => ({ environmentByWorkspace: s.environmentByWorkspace }),
+    },
+  ),
+);

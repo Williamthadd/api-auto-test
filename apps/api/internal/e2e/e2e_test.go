@@ -346,6 +346,21 @@ func TestLoadRunsAgainstTestbed(t *testing.T) {
 		}
 	}
 
+	// The history list carries what the table needs (load name, summary) without a detail call per row.
+	var page struct{ Items []domain.Run }
+	e.must(http.StatusOK, "alice", http.MethodGet, f.ws+"/runs", nil, &page)
+	if len(page.Items) < len(runs) {
+		t.Fatalf("list has %d runs, want at least %d", len(page.Items), len(runs))
+	}
+	for _, item := range page.Items[:len(runs)] {
+		if item.Summary == nil || item.Summary.TotalRequests == 0 || item.Load == nil || item.Load.Name == "" {
+			t.Errorf("list item %s lacks summary or load name: %+v", item.ID, item)
+		}
+		if item.Request != nil {
+			t.Errorf("list item %s includes the full request snapshot", item.ID)
+		}
+	}
+
 	select {
 	case evs := <-streamEvents:
 		var gotMetrics, gotFinal bool

@@ -1,0 +1,198 @@
+import { ApiError } from './client';
+import type {
+  AuthProfile,
+  Collection,
+  CollectionTree,
+  DebugResult,
+  Environment,
+  LoadProfile,
+  Me,
+  MetricSample,
+  Quota,
+  Run,
+  RunEvent,
+  RunLog,
+  RunPage,
+  StoredRequest,
+  Workspace,
+} from './types';
+
+// Responses are unknown until checked. These guards verify the top-level
+// shape the UI depends on (ids, discriminators and list fields). Deeper fields
+// come from the same-origin API whose types are kept in sync with the Go code.
+
+export function isRecord(v: unknown): v is Record<string, unknown> {
+  return typeof v === 'object' && v !== null && !Array.isArray(v);
+}
+
+function bad(what: string): ApiError {
+  return new ApiError(`Unexpected ${what} response from the API.`, 200, 'bad_response');
+}
+
+function record(v: unknown, what: string): Record<string, unknown> {
+  if (!isRecord(v)) throw bad(what);
+  return v;
+}
+
+function array(v: unknown, what: string): unknown[] {
+  if (!Array.isArray(v)) throw bad(what);
+  return v;
+}
+
+function number(v: unknown, what: string): number {
+  if (typeof v !== 'number') throw bad(what);
+  return v;
+}
+
+function string(v: unknown, what: string): string {
+  if (typeof v !== 'string') throw bad(what);
+  return v;
+}
+
+/** Go encodes empty slices as null; the UI always works with arrays. */
+function list(v: unknown): unknown[] {
+  return Array.isArray(v) ? v : [];
+}
+
+export function parseMe(v: unknown): Me {
+  const o = record(v, 'me');
+  array(o.workspaces, 'me');
+  record(o.user, 'me');
+  return v as Me;
+}
+
+export function parseWorkspace(v: unknown): Workspace {
+  const o = record(v, 'workspace');
+  number(o.id, 'workspace');
+  string(o.name, 'workspace');
+  return v as Workspace;
+}
+
+export function parseTree(v: unknown): CollectionTree {
+  const o = record(v, 'collection tree');
+  return { collections: list(o.collections), requests: list(o.requests) } as CollectionTree;
+}
+
+export function parseCollection(v: unknown): Collection {
+  const o = record(v, 'collection');
+  number(o.id, 'collection');
+  string(o.name, 'collection');
+  return v as Collection;
+}
+
+export function parseRequest(v: unknown): StoredRequest {
+  const o = record(v, 'request');
+  number(o.id, 'request');
+  string(o.protocol, 'request');
+  return {
+    ...o,
+    queryParams: list(o.queryParams),
+    headers: list(o.headers),
+    cookies: list(o.cookies),
+    form: list(o.form),
+    checks: list(o.checks),
+  } as unknown as StoredRequest;
+}
+
+export function parseEnvironment(v: unknown): Environment {
+  const o = record(v, 'environment');
+  number(o.id, 'environment');
+  return { ...o, variables: list(o.variables) } as unknown as Environment;
+}
+
+export function parseEnvironments(v: unknown): Environment[] {
+  return array(record(v, 'environments').items, 'environments').map(parseEnvironment);
+}
+
+export function parseAuthProfile(v: unknown): AuthProfile {
+  const o = record(v, 'auth profile');
+  number(o.id, 'auth profile');
+  string(o.type, 'auth profile');
+  return {
+    ...o,
+    config: isRecord(o.config) ? o.config : {},
+    secrets: isRecord(o.secrets) ? o.secrets : {},
+  } as unknown as AuthProfile;
+}
+
+export function parseAuthProfiles(v: unknown): AuthProfile[] {
+  return array(record(v, 'auth profiles').items, 'auth profiles').map(parseAuthProfile);
+}
+
+export function parseLoadProfile(v: unknown): LoadProfile {
+  const o = record(v, 'load profile');
+  number(o.id, 'load profile');
+  string(o.name, 'load profile');
+  return { ...o, thresholds: list(o.thresholds) } as unknown as LoadProfile;
+}
+
+export function parseLoadProfiles(v: unknown): LoadProfile[] {
+  return array(record(v, 'load profiles').items, 'load profiles').map(parseLoadProfile);
+}
+
+export function parseQuota(v: unknown): Quota {
+  const o = record(v, 'quota');
+  number(o.maxVus, 'quota');
+  return v as Quota;
+}
+
+export function parseRun(v: unknown): Run {
+  const o = record(v, 'run');
+  string(o.id, 'run');
+  string(o.status, 'run');
+  const out: Record<string, unknown> = { ...o };
+  if (isRecord(o.summary)) {
+    out.summary = {
+      ...o.summary,
+      thresholds: list(o.summary.thresholds),
+      checks: list(o.summary.checks),
+      statusCodes: isRecord(o.summary.statusCodes) ? o.summary.statusCodes : {},
+    };
+  }
+  if (isRecord(o.load)) out.load = { ...o.load, thresholds: list(o.load.thresholds) };
+  return out as unknown as Run;
+}
+
+export function parseRunPage(v: unknown): RunPage {
+  const o = record(v, 'run list');
+  const items = array(o.items, 'run list').map(parseRun);
+  const next = o.nextBefore;
+  return { items, nextBefore: typeof next === 'number' ? next : null };
+}
+
+export function parseMetrics(v: unknown): MetricSample[] {
+  return list(record(v, 'metrics').items) as MetricSample[];
+}
+
+export function parseLogs(v: unknown): RunLog[] {
+  return list(record(v, 'logs').items) as RunLog[];
+}
+
+export function parseDebugResult(v: unknown): DebugResult {
+  const o = record(v, 'send');
+  string(o.runId, 'send');
+  string(o.status, 'send');
+  return {
+    ...o,
+    request: isRecord(o.request) ? o.request : null,
+    response: isRecord(o.response) ? o.response : null,
+    checks: list(o.checks),
+    logs: list(o.logs),
+    warnings: list(o.warnings),
+  } as unknown as DebugResult;
+}
+
+/** Parses one RunEvent from the WebSocket stream. Unknown types return null. */
+export function parseRunEvent(v: unknown): RunEvent | null {
+  if (!isRecord(v)) return null;
+  switch (v.type) {
+    case 'status':
+      return { type: 'status', run: parseRun(v.run) };
+    case 'metrics':
+      return { type: 'metrics', samples: list(v.samples) as MetricSample[] };
+    case 'log':
+      return { type: 'log', logs: list(v.logs) as RunLog[] };
+    default:
+      return null;
+  }
+}

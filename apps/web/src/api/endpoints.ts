@@ -1,0 +1,303 @@
+import { apiFetch } from './client';
+import {
+  parseAuthProfile,
+  parseAuthProfiles,
+  parseCollection,
+  parseDebugResult,
+  parseEnvironment,
+  parseEnvironments,
+  parseLoadProfile,
+  parseLoadProfiles,
+  parseLogs,
+  parseMe,
+  parseMetrics,
+  parseQuota,
+  parseRequest,
+  parseRun,
+  parseRunPage,
+  parseTree,
+  parseWorkspace,
+} from './parse';
+import type {
+  AuthProfile,
+  AuthProfileInput,
+  Collection,
+  CollectionSpec,
+  CollectionTree,
+  DebugResult,
+  Environment,
+  EnvironmentInput,
+  LoadProfile,
+  LoadProfileSpec,
+  Me,
+  MetricSample,
+  Quota,
+  RequestSpec,
+  Run,
+  RunLog,
+  RunPage,
+  SendInput,
+  StoredRequest,
+  Workspace,
+} from './types';
+
+type Method = 'POST' | 'PUT' | 'DELETE';
+
+/** Sends a JSON body with the given method. The body is omitted for DELETE. */
+function call(path: string, method: Method, body?: unknown): Promise<unknown> {
+  if (body === undefined) return apiFetch(path, { method });
+  return apiFetch(path, {
+    method,
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+}
+
+/** Base path for resources in one workspace. */
+function ws(workspaceId: number): string {
+  return `/workspaces/${String(workspaceId)}`;
+}
+
+function query(params: Record<string, string | number | undefined>): string {
+  const q = new URLSearchParams();
+  for (const [k, v] of Object.entries(params)) {
+    if (v !== undefined && v !== '') q.set(k, String(v));
+  }
+  const s = q.toString();
+  return s ? `?${s}` : '';
+}
+
+// --- account and workspaces ----------------------------------------------
+
+export async function fetchMe(): Promise<Me> {
+  return parseMe(await apiFetch('/me'));
+}
+
+export async function createWorkspace(name: string): Promise<Workspace> {
+  return parseWorkspace(await call('/workspaces', 'POST', { name }));
+}
+
+export async function fetchQuota(workspaceId: number): Promise<Quota> {
+  return parseQuota(await apiFetch(`${ws(workspaceId)}/quota`));
+}
+
+// --- collections and requests --------------------------------------------
+
+export async function fetchTree(workspaceId: number): Promise<CollectionTree> {
+  return parseTree(await apiFetch(`${ws(workspaceId)}/collections`));
+}
+
+export async function createCollection(
+  workspaceId: number,
+  parentId: number | null,
+  spec: CollectionSpec,
+): Promise<Collection> {
+  return parseCollection(
+    await call(`${ws(workspaceId)}/collections`, 'POST', { parentId, ...spec }),
+  );
+}
+
+export async function updateCollection(
+  workspaceId: number,
+  id: number,
+  spec: CollectionSpec,
+): Promise<Collection> {
+  return parseCollection(await call(`${ws(workspaceId)}/collections/${String(id)}`, 'PUT', spec));
+}
+
+export async function deleteCollection(workspaceId: number, id: number): Promise<void> {
+  await call(`${ws(workspaceId)}/collections/${String(id)}`, 'DELETE');
+}
+
+export async function moveCollection(
+  workspaceId: number,
+  id: number,
+  parentId: number | null,
+  position: number,
+): Promise<void> {
+  await call(`${ws(workspaceId)}/collections/${String(id)}/move`, 'POST', { parentId, position });
+}
+
+export async function duplicateCollection(workspaceId: number, id: number): Promise<Collection> {
+  return parseCollection(
+    await call(`${ws(workspaceId)}/collections/${String(id)}/duplicate`, 'POST'),
+  );
+}
+
+export async function fetchRequest(workspaceId: number, id: number): Promise<StoredRequest> {
+  return parseRequest(await apiFetch(`${ws(workspaceId)}/requests/${String(id)}`));
+}
+
+export async function createRequest(
+  workspaceId: number,
+  collectionId: number,
+  spec: RequestSpec,
+): Promise<StoredRequest> {
+  return parseRequest(await call(`${ws(workspaceId)}/requests`, 'POST', { collectionId, ...spec }));
+}
+
+export async function updateRequest(
+  workspaceId: number,
+  id: number,
+  spec: RequestSpec,
+): Promise<StoredRequest> {
+  return parseRequest(await call(`${ws(workspaceId)}/requests/${String(id)}`, 'PUT', spec));
+}
+
+export async function deleteRequest(workspaceId: number, id: number): Promise<void> {
+  await call(`${ws(workspaceId)}/requests/${String(id)}`, 'DELETE');
+}
+
+export async function moveRequest(
+  workspaceId: number,
+  id: number,
+  collectionId: number,
+  position: number,
+): Promise<void> {
+  await call(`${ws(workspaceId)}/requests/${String(id)}/move`, 'POST', {
+    collectionId,
+    position,
+  });
+}
+
+export async function duplicateRequest(workspaceId: number, id: number): Promise<StoredRequest> {
+  return parseRequest(await call(`${ws(workspaceId)}/requests/${String(id)}/duplicate`, 'POST'));
+}
+
+/** Debug Send. `request` carries unsaved editor state when it differs from the saved request. */
+export async function sendRequest(
+  workspaceId: number,
+  id: number,
+  input: SendInput,
+): Promise<DebugResult> {
+  return parseDebugResult(
+    await call(`${ws(workspaceId)}/requests/${String(id)}/send`, 'POST', input),
+  );
+}
+
+// --- environments ----------------------------------------------------------
+
+export async function fetchEnvironments(workspaceId: number): Promise<Environment[]> {
+  return parseEnvironments(await apiFetch(`${ws(workspaceId)}/environments`));
+}
+
+export async function createEnvironment(
+  workspaceId: number,
+  input: EnvironmentInput,
+): Promise<Environment> {
+  return parseEnvironment(await call(`${ws(workspaceId)}/environments`, 'POST', input));
+}
+
+export async function updateEnvironment(
+  workspaceId: number,
+  id: number,
+  input: EnvironmentInput,
+): Promise<Environment> {
+  return parseEnvironment(
+    await call(`${ws(workspaceId)}/environments/${String(id)}`, 'PUT', input),
+  );
+}
+
+export async function deleteEnvironment(workspaceId: number, id: number): Promise<void> {
+  await call(`${ws(workspaceId)}/environments/${String(id)}`, 'DELETE');
+}
+
+// --- auth profiles ---------------------------------------------------------
+
+export async function fetchAuthProfiles(workspaceId: number): Promise<AuthProfile[]> {
+  return parseAuthProfiles(await apiFetch(`${ws(workspaceId)}/auth-profiles`));
+}
+
+export async function createAuthProfile(
+  workspaceId: number,
+  input: AuthProfileInput,
+): Promise<AuthProfile> {
+  return parseAuthProfile(await call(`${ws(workspaceId)}/auth-profiles`, 'POST', input));
+}
+
+export async function updateAuthProfile(
+  workspaceId: number,
+  id: number,
+  input: AuthProfileInput,
+): Promise<AuthProfile> {
+  return parseAuthProfile(
+    await call(`${ws(workspaceId)}/auth-profiles/${String(id)}`, 'PUT', input),
+  );
+}
+
+export async function deleteAuthProfile(workspaceId: number, id: number): Promise<void> {
+  await call(`${ws(workspaceId)}/auth-profiles/${String(id)}`, 'DELETE');
+}
+
+// --- load profiles ---------------------------------------------------------
+
+export async function fetchLoadProfiles(workspaceId: number): Promise<LoadProfile[]> {
+  return parseLoadProfiles(await apiFetch(`${ws(workspaceId)}/load-profiles`));
+}
+
+export async function createLoadProfile(
+  workspaceId: number,
+  input: LoadProfileSpec,
+): Promise<LoadProfile> {
+  return parseLoadProfile(await call(`${ws(workspaceId)}/load-profiles`, 'POST', input));
+}
+
+// --- runs ------------------------------------------------------------------
+
+export interface RunListFilter {
+  kind?: string;
+  status?: string;
+  requestId?: number;
+  before?: number;
+  limit?: number;
+}
+
+export async function fetchRuns(workspaceId: number, f: RunListFilter = {}): Promise<RunPage> {
+  return parseRunPage(
+    await apiFetch(
+      `${ws(workspaceId)}/runs${query({
+        kind: f.kind,
+        status: f.status,
+        requestId: f.requestId,
+        before: f.before,
+        limit: f.limit ?? 50,
+      })}`,
+    ),
+  );
+}
+
+export async function fetchRun(workspaceId: number, runId: string): Promise<Run> {
+  return parseRun(await apiFetch(`${ws(workspaceId)}/runs/${runId}`));
+}
+
+export async function startRun(
+  workspaceId: number,
+  input: {
+    requestId: number;
+    environmentId: number | null;
+    load: LoadProfileSpec;
+    datasetId?: number;
+    datasetStrategy?: string;
+  },
+): Promise<Run> {
+  return parseRun(await call(`${ws(workspaceId)}/runs`, 'POST', input));
+}
+
+export async function abortRun(workspaceId: number, runId: string): Promise<Run> {
+  return parseRun(await call(`${ws(workspaceId)}/runs/${runId}/abort`, 'POST'));
+}
+
+export async function fetchRunMetrics(workspaceId: number, runId: string): Promise<MetricSample[]> {
+  return parseMetrics(await apiFetch(`${ws(workspaceId)}/runs/${runId}/metrics`));
+}
+
+export async function fetchRunLogs(
+  workspaceId: number,
+  runId: string,
+  after = 0,
+  limit = 500,
+): Promise<RunLog[]> {
+  return parseLogs(
+    await apiFetch(`${ws(workspaceId)}/runs/${runId}/logs${query({ after, limit })}`),
+  );
+}

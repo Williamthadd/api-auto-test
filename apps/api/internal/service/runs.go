@@ -369,12 +369,16 @@ func toRun(r repository.Run, withDetail bool) (domain.Run, error) {
 		return domain.Run{}, fmt.Errorf("decode request snapshot of %s: %w", r.PublicID, err)
 	}
 	out.RequestName = req.Request.Name
-	if withDetail {
+	// The load snapshot is small and non-secret; lists show its name and kind.
+	if len(r.LoadSnapshot) > 0 && string(r.LoadSnapshot) != "null" {
 		var load domain.RunLoadSnapshot
 		if err := json.Unmarshal(r.LoadSnapshot, &load); err != nil {
 			return domain.Run{}, fmt.Errorf("decode load snapshot of %s: %w", r.PublicID, err)
 		}
-		out.Request, out.Load = &req, &load
+		out.Load = &load
+	}
+	if withDetail {
+		out.Request = &req
 	}
 	return out, nil
 }
@@ -437,6 +441,7 @@ func (s *Service) ListRuns(ctx context.Context, a domain.Actor, f RunFilter) ([]
 		return nil, 0, fmt.Errorf("list runs: %w", err)
 	}
 	out := make([]domain.Run, 0, len(rows))
+	ids := make([]uint64, 0, len(rows))
 	var next uint64
 	for _, r := range rows {
 		run, err := toRun(r, false)
@@ -444,10 +449,26 @@ func (s *Service) ListRuns(ctx context.Context, a domain.Actor, f RunFilter) ([]
 			return nil, 0, err
 		}
 		out = append(out, run)
+		ids = append(ids, r.ID)
 		next = r.ID
 	}
 	if len(rows) < f.Limit {
 		next = 0
+	}
+	if len(ids) > 0 {
+		sums, err := s.store.ListRunSummaries(ctx, ids)
+		if err != nil {
+			return nil, 0, fmt.Errorf("list run summaries: %w", err)
+		}
+		byRun := make(map[uint64]domain.RunSummary, len(sums))
+		for _, sum := range sums {
+			byRun[sum.RunID] = fromSummaryRow(sum)
+		}
+		for i, id := range ids {
+			if sum, ok := byRun[id]; ok {
+				out[i].Summary = &sum
+			}
+		}
 	}
 	return out, next, nil
 }
