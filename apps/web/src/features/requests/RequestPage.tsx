@@ -7,6 +7,8 @@ import type { Protocol, RequestSpec, StoredRequest } from '../../api/types';
 import { Alert, Button, ErrorAlert, Select, Spinner, TabList } from '../../components/ui';
 import { folderPath, buildTree } from '../../lib/tree';
 import { useWorkspaceUI } from '../../store/workspace-ui';
+import { ResizeHandle } from '../../components/ResizeHandle';
+import { RESPONSE_MIN, responseMax } from '../../lib/layout';
 import { AuthProfilesDialog } from '../auth-profiles/AuthProfilesDialog';
 import { LoadTestPanel } from '../load/LoadTestPanel';
 import {
@@ -71,6 +73,8 @@ function RequestWorkspace({ stored, mode }: { stored: StoredRequest; mode: 'edit
   const setDraft = useWorkspaceUI((s) => s.setDraft);
   const clearDraft = useWorkspaceUI((s) => s.clearDraft);
   const lastSend = useWorkspaceUI((s) => s.lastSend[stored.id]);
+  const responseHeight = useWorkspaceUI((s) => s.layout.responseHeight);
+  const nudgeLayout = useWorkspaceUI((s) => s.nudgeLayout);
   const setLastSend = useWorkspaceUI((s) => s.setLastSend);
   const spec = draft ?? saved;
   const dirty = isDirty(draft, saved);
@@ -320,11 +324,11 @@ function RequestWorkspace({ stored, mode }: { stored: StoredRequest; mode: 'edit
           <div className="px-4 pt-3">
             <TabList label="Request sections" tabs={editorTabs} value={tab} onChange={setTab} />
           </div>
-          <div className="grid min-h-0 flex-1 grid-rows-[minmax(10rem,1fr)_minmax(12rem,1fr)]">
+          <div className="flex min-h-0 flex-1 flex-col">
             <div
               role="tabpanel"
               id={`panel-Request sections-${tab}`}
-              className="min-h-0 overflow-y-auto px-4 py-3"
+              className="min-h-0 flex-1 overflow-y-auto px-4 py-3"
             >
               {tab === 'params' && (
                 <KeyValueEditor
@@ -418,7 +422,18 @@ function RequestWorkspace({ stored, mode }: { stored: StoredRequest; mode: 'edit
                 <SettingsEditor spec={spec} onChange={update} readOnly={readOnly} />
               )}
             </div>
-            <div className="min-h-0 overflow-y-auto border-t border-zinc-200 dark:border-zinc-800">
+            <ResizeHandle
+              axis="y"
+              label="Resize response panel"
+              onMove={(d) => {
+                // Dragging down makes the response panel smaller.
+                nudgeLayout('responseHeight', -d, RESPONSE_MIN, responseMax(window.innerHeight));
+              }}
+            />
+            <div
+              style={{ height: responseHeight }}
+              className="shrink-0 overflow-y-auto border-t border-zinc-200 dark:border-zinc-800"
+            >
               <ResponseViewer result={lastSend} pending={send.isPending} error={send.error} />
             </div>
           </div>

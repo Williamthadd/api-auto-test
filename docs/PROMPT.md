@@ -12,7 +12,7 @@ Read this whole file first. Then work **phase by phase** (section 10).
 ## 0. How you must work
 
 1. Start by creating `CLAUDE.md` in the repo root summarizing: stack, folder layout, commands (`make dev`, `make test`, `make lint`, `make migrate-up`), coding conventions, and the security rules in section 8. Keep it updated as the project evolves.
-2. Work in the phases of section 10. **After each phase: run all tests and linters, fix failures, write a short summary of what was built and how to verify it manually, make a git commit, then STOP and wait for me to say "continue".**
+2. Work in the phases of section 10. **After each phase: run all tests and linters, fix failures, write a short summary of what was built and how to verify it manually, make a git commit.**
 3. Do not guess external APIs. Check the installed versions (`go version`, `node -v`, `k6 version`, `docker --version`) and read the installed k6 docs/`--help` before using k6 modules (especially WebSocket modules, whose names differ between k6 versions).
 4. Ask me a question only when you are truly blocked. Otherwise pick the sensible default, document it in `docs/decisions.md`, and continue.
 5. Never put real credentials, tokens or keys in code, tests, fixtures or logs. Use `.env.example` with placeholders.
@@ -239,7 +239,7 @@ This tool can generate heavy traffic and runs user-supplied code, so:
 
 ---
 
-## 10. Phases (stop after each; summarize; wait for "continue")
+## 10. Phases
 
 **Phase 0 — Scaffold.** Monorepo layout, Makefile, docker-compose (MySQL, Redis), `.env.example`, Go module + Gin hello + health endpoints, Vite React app, linters (golangci-lint, ESLint, Prettier), GitHub Actions CI (lint + test), `CLAUDE.md`, `docs/`.
 *Accept:* `make dev` brings everything up; `make test` and `make lint` pass; health endpoint reachable from the web app.

@@ -15,6 +15,8 @@ import {
   Spinner,
 } from '../../components/ui';
 import { useWorkspaceUI } from '../../store/workspace-ui';
+import { ResizeHandle } from '../../components/ResizeHandle';
+import { SIDEBAR_MAX, SIDEBAR_MIN } from '../../lib/layout';
 import { CollectionsTree } from '../collections/CollectionsTree';
 import { EnvironmentsDialog } from '../environments/EnvironmentsDialog';
 import { methodClass } from '../requests/methods';
@@ -34,6 +36,8 @@ export function AppShell() {
   const me = useMe();
   const [envOpen, setEnvOpen] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(true);
+  const sidebarWidth = useWorkspaceUI((s) => s.layout.sidebarWidth);
+  const nudgeLayout = useWorkspaceUI((s) => s.nudgeLayout);
   useUnsavedChangesGuard();
 
   if (me.isPending) {
@@ -103,9 +107,22 @@ export function AppShell() {
       </header>
       <div className="flex min-h-0 flex-1">
         {sidebarOpen && (
-          <aside className="flex w-72 shrink-0 flex-col border-r border-zinc-200 bg-zinc-50 max-md:absolute max-md:inset-y-12 max-md:left-0 max-md:z-30 max-md:shadow-xl dark:border-zinc-800 dark:bg-zinc-950">
-            <CollectionsTree workspaceId={ws} />
-          </aside>
+          <>
+            <aside
+              style={{ width: sidebarWidth }}
+              className="flex shrink-0 flex-col border-r border-zinc-200 bg-zinc-50 max-md:absolute max-md:inset-y-12 max-md:left-0 max-md:z-30 max-md:shadow-xl dark:border-zinc-800 dark:bg-zinc-950"
+            >
+              <CollectionsTree workspaceId={ws} />
+            </aside>
+            <ResizeHandle
+              axis="x"
+              label="Resize collections sidebar"
+              className="max-md:hidden"
+              onMove={(d) => {
+                nudgeLayout('sidebarWidth', d, SIDEBAR_MIN, SIDEBAR_MAX);
+              }}
+            />
+          </>
         )}
         <main className="flex min-w-0 flex-1 flex-col">
           <RequestTabs workspaceId={ws} />

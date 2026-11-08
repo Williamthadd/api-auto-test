@@ -1,0 +1,22 @@
+import { beforeEach, describe, expect, it } from 'vitest';
+import { RESPONSE_DEFAULT, SIDEBAR_DEFAULT } from '../lib/layout';
+import { useWorkspaceUI } from './workspace-ui';
+
+describe('layout sizes in the workspace store', () => {
+  beforeEach(() => {
+    useWorkspaceUI.setState({
+      layout: { sidebarWidth: SIDEBAR_DEFAULT, responseHeight: RESPONSE_DEFAULT },
+    });
+  });
+
+  it('nudges a size and keeps it within the bounds', () => {
+    useWorkspaceUI.getState().nudgeLayout('sidebarWidth', 40, 200, 560);
+    expect(useWorkspaceUI.getState().layout.sidebarWidth).toBe(SIDEBAR_DEFAULT + 40);
+
+    useWorkspaceUI.getState().nudgeLayout('sidebarWidth', 10_000, 200, 560);
+    expect(useWorkspaceUI.getState().layout.sidebarWidth).toBe(560);
+
+    useWorkspaceUI.getState().nudgeLayout('responseHeight', -10_000, 96, 900);
+    expect(useWorkspaceUI.getState().layout.responseHeight).toBe(96);
+  });
+});

@@ -4,13 +4,21 @@ import { Alert, Button, Textarea } from '../../components/ui';
 import { formatBytes, isJSON, prettyBody } from '../../lib/format';
 import { KeyValueEditor } from './KeyValueEditor';
 
-const BODY_TYPES: { id: BodyType; label: string }[] = [
+/**
+ * Body types and the Content-Type the engine sends with them (k6/engine/protocols/rest.js).
+ * Raw sends no Content-Type of its own; a header you set yourself always wins.
+ */
+const BODY_TYPES: { id: BodyType; label: string; contentType?: string }[] = [
   { id: 'none', label: 'None' },
-  { id: 'json', label: 'JSON' },
+  { id: 'json', label: 'JSON', contentType: 'application/json' },
   { id: 'raw', label: 'Raw' },
-  { id: 'form_urlencoded', label: 'Form URL-encoded' },
-  { id: 'multipart', label: 'Multipart' },
-  { id: 'binary', label: 'Binary' },
+  {
+    id: 'form_urlencoded',
+    label: 'Form URL-encoded',
+    contentType: 'application/x-www-form-urlencoded',
+  },
+  { id: 'multipart', label: 'Multipart', contentType: 'multipart/form-data' },
+  { id: 'binary', label: 'Binary', contentType: 'application/octet-stream' },
 ];
 
 /** Same limit as MAX_STORED_BODY_BYTES on the server (1 MiB). */
@@ -97,6 +105,15 @@ export function BodyEditor({
           </label>
         ))}
       </fieldset>
+      {BODY_TYPES.find((t) => t.id === spec.bodyType)?.contentType && (
+        <p className="text-xs text-zinc-500" data-testid="body-content-type">
+          Sent with{' '}
+          <code className="font-mono">
+            Content-Type: {BODY_TYPES.find((t) => t.id === spec.bodyType)?.contentType}
+          </code>
+          {spec.bodyType === 'multipart' && ' (with the boundary k6 generates)'}
+        </p>
+      )}
 
       {(spec.bodyType === 'json' || spec.bodyType === 'raw') && (
         <>

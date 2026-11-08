@@ -1,6 +1,13 @@
 import { create } from 'zustand';
 import { createJSONStorage, persist } from 'zustand/middleware';
 import type { DebugResult, RequestSpec } from '../api/types';
+import { clamp, RESPONSE_DEFAULT, SIDEBAR_DEFAULT } from '../lib/layout';
+
+/** Panel sizes in px, persisted per viewer. */
+export interface LayoutSizes {
+  sidebarWidth: number;
+  responseHeight: number;
+}
 
 // Client state only. Server data lives in TanStack Query.
 //
@@ -9,6 +16,11 @@ import type { DebugResult, RequestSpec } from '../api/types';
 // workspace is persisted, as a per-viewer convenience.
 
 interface WorkspaceUIState {
+  /** Panel sizes (dragged by the user). */
+  layout: LayoutSizes;
+  /** Changes one size by `change` px, kept within [min, max]. */
+  nudgeLayout: (key: keyof LayoutSizes, change: number, min: number, max: number) => void;
+
   /** Unsaved request definitions, by request id. Absent = no unsaved changes. */
   drafts: Record<number, RequestSpec>;
   setDraft: (requestId: number, spec: RequestSpec) => void;
@@ -65,6 +77,11 @@ export const useWorkspaceUI = create<WorkspaceUIState>()(
         set((s) => ({ lastSend: { ...s.lastSend, [requestId]: result } }));
       },
 
+      layout: { sidebarWidth: SIDEBAR_DEFAULT, responseHeight: RESPONSE_DEFAULT },
+      nudgeLayout: (key, change, min, max) => {
+        set((s) => ({ layout: { ...s.layout, [key]: clamp(s.layout[key] + change, min, max) } }));
+      },
+
       environmentByWorkspace: {},
       setEnvironment: (workspaceId, environmentId) => {
         set((s) => ({
@@ -79,7 +96,7 @@ export const useWorkspaceUI = create<WorkspaceUIState>()(
       name: 'aat.workspace-ui',
       storage: createJSONStorage(() => localStorage),
       // Only the environment choice is persisted; the rest is in-memory.
-      partialize: (s) => ({ environmentByWorkspace: s.environmentByWorkspace }),
+      partialize: (s) => ({ environmentByWorkspace: s.environmentByWorkspace, layout: s.layout }),
     },
   ),
 );
