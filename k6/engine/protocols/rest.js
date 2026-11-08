@@ -1,7 +1,8 @@
-// REST requests through k6/http.
+// REST and GraphQL requests through k6/http.
 
 import http from 'k6/http';
 import encoding from 'k6/encoding';
+import { graphqlParts, graphqlQuery, isMutation } from './graphql.js';
 import {
   buildCookies,
   buildHeaders,
@@ -64,13 +65,29 @@ export function prepareRest(config, resolver, auth, opts = {}) {
   let url = ov.url !== undefined ? ov.url : buildUrl(resolve(r.url), r.queryParams, resolve);
   if (ov.query) url = setQuery(url, ov.query);
   for (const [k, v] of Object.entries(ov.headers || {})) setHeader(headers, k, v);
+
+  let method = r.method;
   let body;
-  if (ov.body) {
+  if (r.protocol === 'graphql') {
+    const parts = graphqlParts(r.graphql, resolve);
+    setDefaultHeader(headers, 'Accept', 'application/json');
+    const useGet = r.settings && r.settings.graphqlMethod === 'GET' && !isMutation(parts.query);
+    if (useGet) {
+      method = 'GET';
+      url = setQuery(url, graphqlQuery(parts));
+      body = null;
+    } else {
+      method = 'POST';
+      setDefaultHeader(headers, 'Content-Type', 'application/json');
+      body = JSON.stringify(parts);
+    }
+  } else if (ov.body) {
     body = ov.body.text;
     if (ov.body.json) setDefaultHeader(headers, 'Content-Type', 'application/json');
   } else {
     body = buildBody(r, resolve, headers);
   }
+
   const req = { url, headers, cookies: buildCookies(r.cookies, resolve), digest: null };
   if (!opts.skipAuth) auth.apply(req);
 
@@ -99,7 +116,7 @@ export function prepareRest(config, resolver, auth, opts = {}) {
     params.auth = 'digest';
     target = withUserInfo(target, req.digest.user, req.digest.pass);
   }
-  return { method: r.method, url: target, displayUrl: req.url, headers: req.headers, body, params };
+  return { method, url: target, displayUrl: req.url, headers: req.headers, body, params };
 }
 
 /** Sends a prepared request and returns the k6 response. */

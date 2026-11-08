@@ -76,6 +76,13 @@ export interface RequestSettings {
 }
 
 /** The editable definition of a request (PUT replaces all of it). */
+export interface GraphQLSpec {
+  query: string;
+  /** JSON text; may contain {{templates}}. */
+  variables: string;
+  operationName: string;
+}
+
 export interface RequestSpec {
   name: string;
   protocol: Protocol;
@@ -87,8 +94,8 @@ export interface RequestSpec {
   bodyType: BodyType;
   body: string | null;
   form: FormField[];
-  /** GraphQL and WebSocket definitions are edited in later phases; they round-trip untouched. */
-  graphql: unknown;
+  graphql: GraphQLSpec | null;
+  /** WebSocket steps are edited in phase 7; they round-trip untouched. */
   ws: unknown;
   checks: Check[];
   settings: RequestSettings;

@@ -61,6 +61,7 @@ repository  sqlc-generated queries (queries/*.sql) + Store.Tx; every query scope
 | Worker | load and debug slots, claim → plan → isolated run dir → k6 → per-second aggregation → summary, with heartbeat, abort, timeout and a reaper |
 | Engine | `k6/engine`: REST with every auth type (static, digest, OAuth2 with refresh, login flows, cookie sessions), templates and built-ins, checks, think time, debug output, run-time credential masking |
 | Scripts | hooks (setup, beforeRequest, afterResponse) with `ctx` and helpers, parsed and policy-checked before queueing, run inside k6 with `open()`/`require()` removed; dry runs; datasets (CSV/JSON, four row strategies); Monaco editor with ctx typings |
+| GraphQL | query/mutation with variables and operation name, POST or GET, default checks; runs through the REST path |
 | Testbed | REST CRUD, slow/flaky/status/redirect endpoints, bearer/basic/API-key/digest, OAuth2 (3 clients incl. short-lived), login (json/header/cookie) and sessions, request log, auth counters |
 | Web | collections tree (drag-and-drop), REST request editor (params, headers, body, auth, checks, settings), environments and auth-profile managers, debug Send with response viewer, Load Test panel with presets, live dashboard (WebSocket), run history and detail ([decisions](decisions.md) D53–D62) |
 

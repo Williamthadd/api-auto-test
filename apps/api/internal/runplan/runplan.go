@@ -133,7 +133,17 @@ func seconds(n int) string { return strconv.Itoa(n) + "s" }
 // Build assembles the plan.
 func Build(in Inputs) (Plan, error) {
 	req := in.Request.Request
-	if req.Protocol != domain.ProtocolREST {
+	switch req.Protocol {
+	case domain.ProtocolREST:
+	case domain.ProtocolGraphQL:
+		// The default check for GraphQL: a 2xx status and no top-level errors field.
+		if len(req.Checks) == 0 {
+			req.Checks = []domain.Check{
+				{Type: domain.CheckStatusRange, Name: "status is 2xx", Min: 200, Max: 299},
+				{Type: domain.CheckGraphQLNoErrors},
+			}
+		}
+	default:
 		return Plan{}, fmt.Errorf("protocol %s is not supported by the engine yet", req.Protocol)
 	}
 	env := []string{"K6_NO_USAGE_REPORT=true"}

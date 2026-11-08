@@ -482,3 +482,29 @@ tab shows the inherited folder's script and says so. The API applies the same ru
 
 **D80. `ctx.sequence`** is the iteration number across the whole test (all VUs), next to `ctx.iter`
 (per VU), so a script can number its items uniquely.
+
+## Phase 6 — GraphQL
+
+**D81. GraphQL is a request body, not a new protocol path.** The engine builds `{query, variables,
+operationName}` (`k6/engine/protocols/graphql.js`) and sends it through the same `prepareRest`, so
+auth, headers, cookies, the target guard, the allowlist and debug output behave exactly as for REST.
+Variables are JSON text: templates are resolved first, then the text is parsed, so a template can
+produce any JSON value. Non-object variables are refused with a clear message.
+
+**D82. Default checks.** A GraphQL request without checks gets `status is 2xx` and
+`no GraphQL errors` (`graphql_no_errors`: no top-level `errors` array with entries). The run plan
+adds them, so the engine and the API agree; the UI states them.
+
+**D83. Query over GET only when it is safe.** `Send queries as: GET` is honored for queries; any
+query that contains the word `mutation` is always sent as POST (a mutation over GET would be
+replayable by a browser or a proxy).
+
+**D84. Introspection autocomplete is not built.** The spec marks it optional for this phase. The
+query editor is a plain text area; a schema fetch would need the same validation and masking work
+as Send and was left out to keep the phase small. Subscriptions are phase 7's WebSocket work and
+are not served over HTTP.
+
+**D85. The testbed's `/graphql` is a fixed-field stub, not a GraphQL server.** A small scanner reads
+the operation type and top-level field names (`hello`, `items`, `createItem`, `secret`, `boom`).
+That is enough to test every behavior the engine and checks rely on: 200 with an errors array,
+HTTP 400 for unknown fields, a protected field, and mutations with variables.

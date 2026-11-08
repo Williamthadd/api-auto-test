@@ -35,7 +35,7 @@ cd testbed && go run . -addr :8090      # TESTBED_DEBUG=1 logs every request
 | `POST /login?variant=json\|header\|cookie&ttl=N` | JSON `{username, password}` or form. Returns the session token in the JSON body (`token`, `expiresIn`), the `X-Auth-Token` header or a `session` cookie |
 | `ANY /session/protected` | Accepts the session token as `Authorization: Bearer`, `X-Auth-Token` or the `session` cookie; reports which one in `via` |
 | `GET /_testbed/auth-stats` | Counters for tests: token requests per grant, tokens issued, protected OK/401, distinct tokens and sessions seen, logins, digest challenges. Unlike the request log it is not bounded, so it survives heavy load runs |
-| `/graphql` (+ `graphql-transport-ws` subscription) | phase 6 |
+| `GET/POST /graphql` | Fixed fields: `hello`, `items`, `createItem(name)` (mutation), `secret` (bearer protected), `boom` (error in body), unknown fields → 400. Not a GraphQL server; see `graphql.go` |
 | `/ws/echo`, `/ws/auth`, `/ws/ticker` | phase 7 |
 
 Protected endpoints answer `200 {"authenticated": true, "method": …}` for any method, or `401`.

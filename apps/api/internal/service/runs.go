@@ -115,8 +115,8 @@ func (s *Service) buildRequestSnapshot(ctx context.Context, a domain.Actor, requ
 			return domain.RunRequestSnapshot{}, v.Err()
 		}
 	}
-	if spec.Protocol != domain.ProtocolREST {
-		return domain.RunRequestSnapshot{}, domain.Invalid("protocol", "%s requests cannot be run yet (GraphQL arrives in phase 6, WebSocket in phase 7)", spec.Protocol)
+	if spec.Protocol == domain.ProtocolWebSocket {
+		return domain.RunRequestSnapshot{}, domain.Invalid("protocol", "websocket requests cannot be run yet (they arrive in phase 7)")
 	}
 	// The script a run executes is the request's own or the nearest folder's. It is
 	// stored in the snapshot (so history stays reproducible) and checked before

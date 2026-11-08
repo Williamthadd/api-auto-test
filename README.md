@@ -3,7 +3,8 @@
 Design API requests Postman-style (REST, GraphQL, WebSocket) and run **load, stress, spike and soak
 tests** against them with [k6](https://k6.io). Self-hostable: Go API + worker, React UI, MySQL, Redis.
 
-> Status: **phase 5 (scripts and datasets)**. Hooks (`setup`, `beforeRequest`, `afterResponse`) run in k6 with a
+> Status: **phase 6 (GraphQL)**. GraphQL requests have a query/variables editor, default checks (2xx and no
+> `errors`), the same auth and guards as REST, and run as load tests too. Earlier: **phase 5 (scripts and datasets)**. Hooks (`setup`, `beforeRequest`, `afterResponse`) run in k6 with a
 > Monaco editor, live validation and a dry run; datasets drive per-VU data and logins. Open the app, create an environment (for example
 > `baseUrl = http://127.0.0.1:8090`, the local testbed), a folder and a request, **Send** it, then
 > start a **load test** and watch the live dashboard. All auth types work: static (bearer, basic,

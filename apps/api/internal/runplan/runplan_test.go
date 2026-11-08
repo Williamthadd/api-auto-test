@@ -131,9 +131,24 @@ func TestBuildDebugMode(t *testing.T) {
 
 func TestBuildRejectsUnsupported(t *testing.T) {
 	in := baseInputs()
-	in.Request.Request.Protocol = domain.ProtocolGraphQL
+	in.Request.Request.Protocol = domain.ProtocolWebSocket
 	if _, err := Build(in); err == nil {
-		t.Error("graphql should not be supported yet")
+		t.Error("websocket should not be supported yet")
+	}
+	// GraphQL runs, and without checks it gets the default: 2xx and no errors field.
+	in = baseInputs()
+	in.Request.Request.Protocol = domain.ProtocolGraphQL
+	in.Request.Request.GraphQL = &domain.GraphQL{Query: "{ hello }"}
+	p, err := Build(in)
+	if err != nil {
+		t.Fatalf("graphql: %v", err)
+	}
+	var cfg EngineConfig
+	if err := json.Unmarshal(p.Config, &cfg); err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.Request.Checks) != 2 || cfg.Request.Checks[1].Type != domain.CheckGraphQLNoErrors || !cfg.NeedsBody {
+		t.Errorf("graphql default checks = %+v needsBody=%v", cfg.Request.Checks, cfg.NeedsBody)
 	}
 	in = baseInputs()
 	in.Request.Auth.Type = domain.AuthType("kerberos")
