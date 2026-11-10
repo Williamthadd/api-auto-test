@@ -49,8 +49,9 @@ func (s *Service) EnableRuns(q RunQueue, g *guard.Guard, p RunPolicy) {
 
 // Audit actions for runs.
 const (
-	AuditRunStart = "run.start"
-	AuditRunAbort = "run.abort"
+	AuditRunStart  = "run.start"
+	AuditRunAbort  = "run.abort"
+	AuditRunDelete = "run.delete"
 )
 
 func (s *Service) runsReady() error {
@@ -474,7 +475,7 @@ func (s *Service) GetRun(ctx context.Context, a domain.Actor, publicID string) (
 	return run, nil
 }
 
-// RunFilter narrows ListRuns.
+// RunFilter narrows ListRuns and ListRunsPage.
 type RunFilter struct {
 	Kind      domain.RunKind
 	Status    domain.RunStatus
@@ -483,64 +484,158 @@ type RunFilter struct {
 	Limit     int
 }
 
-// ListRuns returns runs newest first (snapshots omitted).
-func (s *Service) ListRuns(ctx context.Context, a domain.Actor, f RunFilter) ([]domain.Run, uint64, error) {
+const (
+	// MaxRunsPage is the largest page of runs a list returns.
+	MaxRunsPage = 100
+	// MaxRunPageNumber bounds page numbers, so an offset never overflows.
+	MaxRunPageNumber = 1_000_000
+	// MaxRunsDeleted is how many runs one delete request may remove.
+	MaxRunsDeleted = 100
+)
+
+// runFilterParams validates f (filling defaults) and returns the shared query arguments.
+func runFilterParams(f *RunFilter) (repository.NullRunsStatus, error) {
 	if f.Kind == "" {
 		f.Kind = domain.RunKindLoad
 	}
 	if f.Kind != domain.RunKindLoad && f.Kind != domain.RunKindDebug {
-		return nil, 0, domain.Invalid("kind", "must be load or debug")
+		return repository.NullRunsStatus{}, domain.Invalid("kind", "must be load or debug")
 	}
-	if f.Limit <= 0 || f.Limit > 100 {
+	if f.Limit <= 0 || f.Limit > MaxRunsPage {
 		f.Limit = 50
+	}
+	if f.Status == "" {
+		return repository.NullRunsStatus{}, nil
+	}
+	st := repository.RunsStatus(f.Status)
+	if !st.Valid() {
+		return repository.NullRunsStatus{}, domain.Invalid("status", "unknown status %q", f.Status)
+	}
+	return repository.NullRunsStatus{RunsStatus: st, Valid: true}, nil
+}
+
+// ListRuns returns runs newest first (snapshots omitted), and the cursor for the next page
+// (0 when there is none).
+func (s *Service) ListRuns(ctx context.Context, a domain.Actor, f RunFilter) ([]domain.Run, uint64, error) {
+	status, err := runFilterParams(&f)
+	if err != nil {
+		return nil, 0, err
 	}
 	if f.Before == 0 {
 		f.Before = ^uint64(0)
 	}
-	params := repository.ListRunsParams{WorkspaceID: a.WorkspaceID, Kind: repository.RunsKind(f.Kind), RequestID: repository.NullID(f.RequestID),
-		BeforeID: f.Before, Limit: int32(f.Limit)} //nolint:gosec // bounded above
-	if f.Status != "" {
-		st := repository.RunsStatus(f.Status)
-		if !st.Valid() {
-			return nil, 0, domain.Invalid("status", "unknown status %q", f.Status)
-		}
-		params.Status = repository.NullRunsStatus{RunsStatus: st, Valid: true}
-	}
-	rows, err := s.store.ListRuns(ctx, params)
+	rows, err := s.store.ListRuns(ctx, repository.ListRunsParams{WorkspaceID: a.WorkspaceID, Kind: repository.RunsKind(f.Kind),
+		Status: status, RequestID: repository.NullID(f.RequestID), BeforeID: f.Before, Limit: int32(f.Limit)}) //nolint:gosec // bounded above
 	if err != nil {
 		return nil, 0, fmt.Errorf("list runs: %w", err)
 	}
+	out, err := s.withSummaries(ctx, rows)
+	if err != nil {
+		return nil, 0, err
+	}
+	var next uint64
+	if len(rows) == f.Limit {
+		next = rows[len(rows)-1].ID
+	}
+	return out, next, nil
+}
+
+// ListRunsPage returns page `page` (1-based, f.Limit runs per page) newest first, and how many
+// runs match the filter in total.
+func (s *Service) ListRunsPage(ctx context.Context, a domain.Actor, f RunFilter, page int) ([]domain.Run, int64, error) {
+	status, err := runFilterParams(&f)
+	if err != nil {
+		return nil, 0, err
+	}
+	if page < 1 || page > MaxRunPageNumber {
+		return nil, 0, domain.Invalid("page", "must be between 1 and %d", MaxRunPageNumber)
+	}
+	kind, reqID := repository.RunsKind(f.Kind), repository.NullID(f.RequestID)
+	total, err := s.store.CountRuns(ctx, repository.CountRunsParams{WorkspaceID: a.WorkspaceID, Kind: kind, Status: status, RequestID: reqID})
+	if err != nil {
+		return nil, 0, fmt.Errorf("count runs: %w", err)
+	}
+	rows, err := s.store.ListRunsPage(ctx, repository.ListRunsPageParams{WorkspaceID: a.WorkspaceID, Kind: kind, Status: status,
+		RequestID: reqID, Limit: int32(f.Limit), Offset: int32((page - 1) * f.Limit)}) //nolint:gosec // both bounded above
+	if err != nil {
+		return nil, 0, fmt.Errorf("list runs: %w", err)
+	}
+	out, err := s.withSummaries(ctx, rows)
+	return out, total, err
+}
+
+// withSummaries converts rows to runs and attaches their summaries (one query).
+func (s *Service) withSummaries(ctx context.Context, rows []repository.Run) ([]domain.Run, error) {
 	out := make([]domain.Run, 0, len(rows))
 	ids := make([]uint64, 0, len(rows))
-	var next uint64
 	for _, r := range rows {
 		run, err := toRun(r, false)
 		if err != nil {
-			return nil, 0, err
+			return nil, err
 		}
 		out = append(out, run)
 		ids = append(ids, r.ID)
-		next = r.ID
 	}
-	if len(rows) < f.Limit {
-		next = 0
+	if len(ids) == 0 {
+		return out, nil
 	}
-	if len(ids) > 0 {
-		sums, err := s.store.ListRunSummaries(ctx, ids)
-		if err != nil {
-			return nil, 0, fmt.Errorf("list run summaries: %w", err)
+	sums, err := s.store.ListRunSummaries(ctx, ids)
+	if err != nil {
+		return nil, fmt.Errorf("list run summaries: %w", err)
+	}
+	byRun := make(map[uint64]domain.RunSummary, len(sums))
+	for _, sum := range sums {
+		byRun[sum.RunID] = fromSummaryRow(sum)
+	}
+	for i, id := range ids {
+		if sum, ok := byRun[id]; ok {
+			out[i].Summary = &sum
 		}
-		byRun := make(map[uint64]domain.RunSummary, len(sums))
-		for _, sum := range sums {
-			byRun[sum.RunID] = fromSummaryRow(sum)
+	}
+	return out, nil
+}
+
+// DeleteRuns removes finished runs with their summaries, metrics and logs (editor). It deletes
+// all of them or none: an unknown id is not found, and a run that is still queued or running is
+// a conflict (abort it first).
+func (s *Service) DeleteRuns(ctx context.Context, a domain.Actor, publicIDs []string) (int, error) {
+	if err := a.Require(domain.RoleEditor); err != nil {
+		return 0, err
+	}
+	ids := make([]string, 0, len(publicIDs))
+	seen := make(map[string]bool, len(publicIDs))
+	for _, id := range publicIDs {
+		if !seen[id] {
+			seen[id] = true
+			ids = append(ids, id)
 		}
-		for i, id := range ids {
-			if sum, ok := byRun[id]; ok {
-				out[i].Summary = &sum
+	}
+	if len(ids) == 0 || len(ids) > MaxRunsDeleted {
+		return 0, domain.Invalid("ids", "must list between 1 and %d runs", MaxRunsDeleted)
+	}
+	err := s.store.Tx(ctx, func(q *repository.Queries) error {
+		for _, id := range ids {
+			row, err := q.GetRun(ctx, repository.GetRunParams{PublicID: id, WorkspaceID: a.WorkspaceID})
+			if err != nil {
+				return lookup(err, "run")
+			}
+			if !domain.RunStatus(row.Status).Terminal() {
+				return domain.Conflict("run %s is still %s; abort it before deleting it", id, row.Status)
+			}
+			n, err := q.DeleteFinishedRun(ctx, repository.DeleteFinishedRunParams{PublicID: id, WorkspaceID: a.WorkspaceID})
+			if err != nil {
+				return fmt.Errorf("delete run: %w", err)
+			}
+			if n == 0 {
+				return domain.Conflict("run %s could not be deleted", id)
 			}
 		}
+		return s.audit(ctx, q, a, AuditRunDelete, "run", 0, map[string]any{"runIds": ids})
+	})
+	if err != nil {
+		return 0, err
 	}
-	return out, next, nil
+	return len(ids), nil
 }
 
 func (s *Service) runRow(ctx context.Context, a domain.Actor, publicID string) (repository.Run, error) {

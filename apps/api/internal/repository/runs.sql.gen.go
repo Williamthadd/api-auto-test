@@ -62,6 +62,35 @@ func (q *Queries) CountActiveRuns(ctx context.Context, workspaceID uint64) (int6
 	return count, err
 }
 
+const countRuns = `-- name: CountRuns :one
+SELECT COUNT(*) FROM runs
+WHERE workspace_id = ?
+  AND kind = ?
+  AND (? IS NULL OR status = ?)
+  AND (? IS NULL OR request_id = ?)
+`
+
+type CountRunsParams struct {
+	WorkspaceID uint64
+	Kind        RunsKind
+	Status      NullRunsStatus
+	RequestID   sql.NullInt64
+}
+
+func (q *Queries) CountRuns(ctx context.Context, arg CountRunsParams) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countRuns,
+		arg.WorkspaceID,
+		arg.Kind,
+		arg.Status,
+		arg.Status,
+		arg.RequestID,
+		arg.RequestID,
+	)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const countRunsSince = `-- name: CountRunsSince :one
 SELECT COUNT(*) FROM runs WHERE workspace_id = ? AND kind = 'load' AND queued_at >= ?
 `
@@ -118,6 +147,24 @@ func (q *Queries) CreateRun(ctx context.Context, arg CreateRunParams) error {
 		arg.TargetHost,
 	)
 	return err
+}
+
+const deleteFinishedRun = `-- name: DeleteFinishedRun :execrows
+DELETE FROM runs WHERE public_id = ? AND workspace_id = ? AND status NOT IN ('queued', 'running')
+`
+
+type DeleteFinishedRunParams struct {
+	PublicID    string
+	WorkspaceID uint64
+}
+
+// Summaries, metrics and logs go with it (ON DELETE CASCADE). Active runs are never deleted.
+func (q *Queries) DeleteFinishedRun(ctx context.Context, arg DeleteFinishedRunParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, deleteFinishedRun, arg.PublicID, arg.WorkspaceID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const failStaleRuns = `-- name: FailStaleRuns :execrows
@@ -557,6 +604,81 @@ func (q *Queries) ListRuns(ctx context.Context, arg ListRunsParams) ([]Run, erro
 		arg.RequestID,
 		arg.BeforeID,
 		arg.Limit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Run{}
+	for rows.Next() {
+		var i Run
+		if err := rows.Scan(
+			&i.ID,
+			&i.PublicID,
+			&i.WorkspaceID,
+			&i.CreatedBy,
+			&i.RequestID,
+			&i.EnvironmentID,
+			&i.LoadProfileID,
+			&i.RequestSnapshot,
+			&i.LoadSnapshot,
+			&i.TargetHost,
+			&i.Status,
+			&i.K6ExitCode,
+			&i.ErrorMessage,
+			&i.RunnerRef,
+			&i.QueuedAt,
+			&i.StartedAt,
+			&i.FinishedAt,
+			&i.Kind,
+			&i.DatasetID,
+			&i.DatasetStrategy,
+			&i.LogLinesDropped,
+			&i.HeartbeatAt,
+			&i.AbortRequestedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listRunsPage = `-- name: ListRunsPage :many
+SELECT id, public_id, workspace_id, created_by, request_id, environment_id, load_profile_id, request_snapshot, load_snapshot, target_host, status, k6_exit_code, error_message, runner_ref, queued_at, started_at, finished_at, kind, dataset_id, dataset_strategy, log_lines_dropped, heartbeat_at, abort_requested_at FROM runs
+WHERE workspace_id = ?
+  AND kind = ?
+  AND (? IS NULL OR status = ?)
+  AND (? IS NULL OR request_id = ?)
+ORDER BY id DESC
+LIMIT ? OFFSET ?
+`
+
+type ListRunsPageParams struct {
+	WorkspaceID uint64
+	Kind        RunsKind
+	Status      NullRunsStatus
+	RequestID   sql.NullInt64
+	Limit       int32
+	Offset      int32
+}
+
+func (q *Queries) ListRunsPage(ctx context.Context, arg ListRunsPageParams) ([]Run, error) {
+	rows, err := q.db.QueryContext(ctx, listRunsPage,
+		arg.WorkspaceID,
+		arg.Kind,
+		arg.Status,
+		arg.Status,
+		arg.RequestID,
+		arg.RequestID,
+		arg.Limit,
+		arg.Offset,
 	)
 	if err != nil {
 		return nil, err

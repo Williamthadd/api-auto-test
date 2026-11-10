@@ -121,6 +121,8 @@ func (h *api) registerRoutes(v1 *gin.RouterGroup) {
 	ws.GET("/runs/:runId/metrics", h.handle(h.runMetrics))
 	ws.GET("/runs/:runId/logs", h.handle(h.runLogs))
 	ws.POST("/runs/:runId/abort", h.handle(h.abortRun))
+	ws.DELETE("/runs/:runId", h.handle(h.deleteRun))
+	ws.POST("/runs/delete", h.handle(h.deleteRuns))
 	ws.GET("/runs/:runId/stream", h.streamRun)
 
 	admin := authed.Group("/admin", h.requireAdmin)

@@ -169,3 +169,63 @@ describe('RequestPage', () => {
     expect(screen.queryByRole('button', { name: 'Save' })).not.toBeInTheDocument();
   });
 });
+
+/** The URL field once the user's role has loaded (it is read-only until then). */
+async function editableUrl() {
+  const url = await screen.findByLabelText('URL');
+  await waitFor(() => {
+    expect(url).not.toHaveAttribute('readonly');
+  });
+  return url;
+}
+
+describe('RequestPage cURL paste', () => {
+  it('fills the request from a cURL command pasted into the URL bar', async () => {
+    const api = setup();
+    const url = await editableUrl();
+    await userEvent.click(url);
+    await userEvent.paste(
+      `curl -X POST 'https://api.test/v1/items' -H 'X-Trace: t' -H 'Content-Type: application/json' -d '{"a":1}'`,
+    );
+    expect(url).toHaveValue('https://api.test/v1/items');
+    expect(screen.getByLabelText('Method')).toHaveValue('POST');
+    expect(screen.getByText(/Imported from cURL/)).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => {
+      expect(api.calls.some((c) => c.method === 'PUT')).toBe(true);
+    });
+    expect(api.calls.find((c) => c.method === 'PUT')?.body).toMatchObject({
+      name: 'List items',
+      method: 'POST',
+      url: 'https://api.test/v1/items',
+      bodyType: 'json',
+      body: '{"a":1}',
+      headers: [
+        { key: 'X-Trace', value: 't', enabled: true },
+        { key: 'Content-Type', value: 'application/json', enabled: true },
+      ],
+      authMode: 'inherit',
+    });
+  });
+
+  it('pastes ordinary text, such as a URL ending in /curl, as usual', async () => {
+    setup();
+    const url = await editableUrl();
+    await userEvent.clear(url);
+    await userEvent.paste('https://x.test/curl');
+    expect(url).toHaveValue('https://x.test/curl');
+    expect(screen.queryByText(/Imported from cURL/)).not.toBeInTheDocument();
+  });
+
+  it('explains a command it cannot import and leaves the request unchanged', async () => {
+    setup();
+    const url = await editableUrl();
+    await userEvent.click(url);
+    await userEvent.paste('curl -X TRACE https://x.test');
+    expect(screen.getByRole('alert')).toHaveTextContent(/could not be imported: The method TRACE/);
+    expect(url).toHaveValue('{{baseUrl}}/items');
+    await userEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+});

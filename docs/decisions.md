@@ -570,3 +570,38 @@ defaults to 5 (migration `000006`, which also moves workspaces still at the old 
 `WORKER_LOAD_SLOTS` defaults to 5 so those runs execute together instead of queueing. The quota is
 still enforced under the row lock and refuses a run above the limit. The local runner has no CPU or
 memory limits, so an operator on a small machine should lower the slots.
+
+## cURL import (follow-up)
+
+**D94. cURL commands are parsed in the browser, never run.** `apps/web/src/lib/curl.ts` tokenizes
+bash (including `$'…'`, which browsers use) and Windows cmd quoting, maps the options onto a
+request, and reports what it leaves out. No server endpoint is needed: the result is an ordinary
+request created or saved through the existing API, so its validation, limits and target guard
+apply unchanged. Choices: the query string stays in the URL exactly as given (re-encoding it into
+the params table could break signed URLs); a URL-encoded body becomes form fields only when it is
+plainly `key=value` pairs, otherwise it is kept as a raw body so it is sent byte for byte; JSON sent
+without a `Content-Type` keeps curl's form content type, with a warning; redirects keep the app's
+default (followed) unless the command sets them, because browser copies never include `-L`; `-u`
+becomes a Basic `Authorization` header, but `--digest` credentials are not imported (a Digest auth
+profile is the right place). Credentials from the command are stored as plain request text, so the
+import says so and points to auth profiles and secret variables. Files (`@file`), proxies and
+client certificates cannot be imported and are reported.
+
+**D95. cURL both ways, and per folder or request.** `toCurl` writes the editor state (unsaved
+changes included) as a bash command that the importer reads back to the same request: `{{variables}}`
+stay as written (also unencoded in the query string), a raw body without a Content-Type is written
+with `-H 'Content-Type:'` so curl does not add its form type, and the importer honours that
+removal. A URL starting with `{{` is not given an `http://` scheme. Auth profile credentials are
+never in the command (secrets stay on the server); the dialog names the profile left out.
+"Replace with cURL" saves immediately and discards the request's unsaved draft, after saying so.
+
+## Run history (follow-up)
+
+**D96. Numbered pages with a total, and deletion of finished runs.** The runs list keeps its
+`before` cursor and adds `?page=N` (offset paging with `COUNT(*)`), because users asked to jump
+between pages. Migration `000007` adds `(workspace_id, kind, id)`, which serves both the count and
+the newest-first page; offsets get slower on very deep pages, which page sizes up to 100 keep
+rare. Deleting removes the run row; summaries, metrics and logs follow by `ON DELETE CASCADE`.
+A bulk delete is one transaction, all or nothing, capped at 100 ids. Queued and running runs
+cannot be deleted (abort first), so a worker never loses the row it is writing to. Every delete is
+audited (`run.delete`).

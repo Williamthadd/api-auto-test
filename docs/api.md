@@ -77,10 +77,13 @@ Base path: `/api/v1`. Every resource lives under a workspace:
 | `POST /workspaces/{w}/requests/{id}/send` | editor | debug Send (synchronous): `{environmentId?, request?}`, where `request` is unsaved editor state; returns a `DebugResult` |
 | `POST /workspaces/{w}/runs` | editor | start a load test (REST, GraphQL and WebSocket requests): `{requestId, environmentId?, loadProfileId \| load}`; returns `202` and the run |
 | `GET /workspaces/{w}/runs?kind=load\|debug&status=&requestId=&limit=&before=` | viewer | newest first; `nextBefore` cursor. Items include `summary` (once finished) and the `load` name/spec, but not the request snapshot |
+| `GET /workspaces/{w}/runs?…&page=N&limit=` | viewer | the same list by page number (1-based, `limit` 1–100, default 50): `{items, total, page, pageSize}` |
 | `GET /workspaces/{w}/runs/{runId}` | viewer | snapshots, status, exit code, and the summary once finished |
 | `GET /workspaces/{w}/runs/{runId}/metrics` | viewer | per-second samples |
 | `GET /workspaces/{w}/runs/{runId}/logs?after=&limit=` | viewer | captured logs (masked, bounded) |
 | `POST /workspaces/{w}/runs/{runId}/abort` | editor | `202`; `409` once the run has finished |
+| `DELETE /workspaces/{w}/runs/{runId}` | editor | `204`; deletes a finished run with its summary, metrics and logs; `409` while it is queued or running (abort it first) |
+| `POST /workspaces/{w}/runs/delete` | editor | `{ids: [...]}` (1–100) → `{deleted: n}`; all or nothing: an unknown id is `404`, an active run `409` |
 | `GET /workspaces/{w}/runs/{runId}/stream` | viewer | WebSocket of `RunEvent` JSON messages (below) |
 | `PUT /admin/workspaces/{w}/quota` | admin | `{maxVus, maxDurationSec, maxConcurrentRuns, maxRunsPerDay}` |
 | `POST /admin/workspaces/{w}/allowlist/{id}/verify` | admin | manual verification |

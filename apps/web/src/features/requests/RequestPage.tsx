@@ -5,6 +5,7 @@ import { fetchRequest, sendRequest, updateRequest } from '../../api/endpoints';
 import { qk } from '../../api/queryKeys';
 import type { Protocol, RequestSpec, StoredRequest } from '../../api/types';
 import { Alert, Button, ErrorAlert, Select, Spinner, TabList } from '../../components/ui';
+import { CurlParseError, applyCurl, looksLikeCurl, parseCurl } from '../../lib/curl';
 import { folderPath, buildTree } from '../../lib/tree';
 import { useWorkspaceUI } from '../../store/workspace-ui';
 import { ResizeHandle } from '../../components/ResizeHandle';
@@ -21,6 +22,8 @@ import {
 import { AuthEditor, type InheritedAuth } from './AuthEditor';
 import { BodyEditor } from './BodyEditor';
 import { ChecksEditor } from './ChecksEditor';
+import { CurlExportDialog } from './CurlExportDialog';
+import { curlAuthNote } from './curlAuthNote';
 import { KeyValueEditor } from './KeyValueEditor';
 import { ProtocolEditor } from './protocols';
 import { protocolTabs, type EditorTab } from './protocolTabs';
@@ -129,6 +132,23 @@ function RequestWorkspace({ stored, mode }: { stored: StoredRequest; mode: 'edit
     spec.protocol === 'rest' ? 'params' : (protocolTabs(spec.protocol)[0] ?? 'params'),
   );
   const [profilesOpen, setProfilesOpen] = useState(false);
+  const [curlOpen, setCurlOpen] = useState(false);
+  // The outcome of the last cURL command pasted into the URL bar.
+  const [curlNotice, setCurlNotice] = useState<{ error?: string; warnings: string[] } | null>(null);
+
+  /** Fills the request from a pasted cURL command. Returns false for any other text. */
+  const pasteCurl = (text: string): boolean => {
+    if (readOnly || !looksLikeCurl(text)) return false;
+    try {
+      const imp = parseCurl(text);
+      setDraft(stored.id, applyCurl(spec, imp));
+      setCurlNotice({ warnings: imp.warnings });
+    } catch (e) {
+      if (!(e instanceof CurlParseError)) throw e;
+      setCurlNotice({ error: e.message, warnings: [] });
+    }
+    return true;
+  };
 
   const doSend = () => {
     if (!send.isPending && canEdit) send.mutate();
@@ -229,6 +249,20 @@ function RequestWorkspace({ stored, mode }: { stored: StoredRequest; mode: 'edit
             Load test
           </Link>
         </nav>
+        <Button
+          variant="ghost"
+          disabled={spec.protocol === 'websocket'}
+          title={
+            spec.protocol === 'websocket'
+              ? 'A WebSocket request cannot be written as a cURL command'
+              : 'Copy this request (with unsaved changes) as a cURL command'
+          }
+          onClick={() => {
+            setCurlOpen(true);
+          }}
+        >
+          cURL
+        </Button>
         {canEdit && (
           <Button onClick={doSave} disabled={!dirty || save.isPending} title={`Save (${modKey}+S)`}>
             {save.isPending ? 'Saving…' : 'Save'}
@@ -303,6 +337,9 @@ function RequestWorkspace({ stored, mode }: { stored: StoredRequest; mode: 'edit
                 onChange={(url) => {
                   update({ url });
                 }}
+                onPaste={(e) => {
+                  if (pasteCurl(e.clipboardData.getData('text'))) e.preventDefault();
+                }}
                 className="w-full rounded-md border border-transparent px-2.5 py-1.5 font-mono text-sm focus:outline-none"
               />
             </div>
@@ -320,6 +357,47 @@ function RequestWorkspace({ stored, mode }: { stored: StoredRequest; mode: 'edit
             known={known}
             hasEnvironment={environment !== undefined}
           />
+          {curlNotice && (
+            <div className="px-4 pt-2">
+              <Alert
+                tone={
+                  curlNotice.error !== undefined
+                    ? 'error'
+                    : curlNotice.warnings.length > 0
+                      ? 'warn'
+                      : 'info'
+                }
+                className="flex items-start justify-between gap-3"
+              >
+                <div>
+                  {curlNotice.error !== undefined ? (
+                    <p>This cURL command could not be imported: {curlNotice.error}</p>
+                  ) : (
+                    <>
+                      <p>Imported from cURL. Review the request and save it to keep it.</p>
+                      {curlNotice.warnings.length > 0 && (
+                        <ul className="mt-1 list-disc pl-4">
+                          {curlNotice.warnings.map((w) => (
+                            <li key={w}>{w}</li>
+                          ))}
+                        </ul>
+                      )}
+                    </>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  aria-label="Dismiss"
+                  className="shrink-0 rounded px-1 leading-none opacity-70 hover:opacity-100"
+                  onClick={() => {
+                    setCurlNotice(null);
+                  }}
+                >
+                  ×
+                </button>
+              </Alert>
+            </div>
+          )}
 
           <div className="px-4 pt-3">
             <TabList label="Request sections" tabs={editorTabs} value={tab} onChange={setTab} />
@@ -438,6 +516,19 @@ function RequestWorkspace({ stored, mode }: { stored: StoredRequest; mode: 'edit
             </div>
           </div>
         </div>
+      )}
+      {curlOpen && (
+        <CurlExportDialog
+          spec={cleanSpec(spec)}
+          authNote={curlAuthNote(
+            spec,
+            profiles,
+            treeData ? folderPath(buildTree(treeData), stored.collectionId) : [],
+          )}
+          onClose={() => {
+            setCurlOpen(false);
+          }}
+        />
       )}
       {profilesOpen && (
         <AuthProfilesDialog

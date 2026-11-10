@@ -122,7 +122,7 @@ Supporting packages:
 | Requests | CRUD, move, duplicate, **send**, script validate, script dry run |
 | Environments, auth profiles, load profiles | CRUD; auth profiles also have a **test** action |
 | Datasets | list, upload, read, preview, delete |
-| Runs | start, list, detail, metrics, logs, abort, **WebSocket stream** |
+| Runs | start, list (by cursor or page number), detail, metrics, logs, abort, delete (one or many), **WebSocket stream** |
 | Admin | set a workspace quota, verify an allowlist entry |
 
 ### 4.3 Tenancy and authorization
@@ -353,5 +353,5 @@ runs against the testbed, and `make lint` runs the static checks. CI is defined 
 | Only dev authentication | `AUTH_MODE=oidc` is refused, so the system is not ready for shared or public use |
 | No production packaging | Only the testbed has a Dockerfile; the API, worker and web app have no images, and the API does not serve the web app |
 | No retention job | `run_metrics` and `audit_logs` grow without bound |
-| Missing features | Postman and cURL import, collection export, HTML reports, run comparison, DNS and HTTP-file allowlist verification, WebSocket and GraphQL subscriptions, live WebSocket charts, GraphQL introspection |
+| Missing features | Postman import, collection export, HTML reports, run comparison, DNS and HTTP-file allowlist verification, WebSocket and GraphQL subscriptions, live WebSocket charts, GraphQL introspection |
 | Exactly-once-per-VU load shape | The load form offers constant VUs, ramping VUs and constant arrival rate only |

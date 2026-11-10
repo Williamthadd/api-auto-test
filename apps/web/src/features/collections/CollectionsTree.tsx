@@ -8,17 +8,19 @@ import {
   deleteRequest,
   duplicateCollection,
   duplicateRequest,
+  fetchRequest,
   moveCollection,
   moveRequest,
   updateCollection,
 } from '../../api/endpoints';
 import { qk } from '../../api/queryKeys';
-import type { Collection, RequestSummary } from '../../api/types';
+import type { Collection, RequestSpec, RequestSummary } from '../../api/types';
 import { Menu } from '../../components/Menu';
 import { Button, ErrorAlert, Field, Input, Modal, Select, Spinner } from '../../components/ui';
 import {
   buildTree,
   folderDropTarget,
+  folderPath,
   requestDropTarget,
   stepPosition,
   type FolderNode,
@@ -26,7 +28,9 @@ import {
 } from '../../lib/tree';
 import { useWorkspaceUI } from '../../store/workspace-ui';
 import { methodClass } from '../requests/methods';
-import { newRequestSpec } from '../requests/requestSpec';
+import { CurlExportDialog } from '../requests/CurlExportDialog';
+import { curlAuthNote } from '../requests/curlAuthNote';
+import { cleanSpec, newRequestSpec, specOf } from '../requests/requestSpec';
 import { useAuthProfiles, useCanEdit, useTree } from '../workspace/hooks';
 import { ImportDialog } from './ImportDialog';
 
@@ -42,7 +46,9 @@ type Dialog =
   | { type: 'new-request'; collectionId: number }
   | { type: 'rename'; collection: Collection }
   | { type: 'auth'; collection: Collection }
-  | { type: 'import' }
+  | { type: 'import'; collectionId?: number }
+  | { type: 'replace'; request: RequestSummary }
+  | { type: 'export'; spec: RequestSpec; authNote: string | undefined }
   | null;
 
 function readDrag(e: DragEvent): DragItem | null {
@@ -61,6 +67,7 @@ export function CollectionsTree({ workspaceId }: { workspaceId: number }) {
   const qc = useQueryClient();
   const navigate = useNavigate();
   const canEdit = useCanEdit();
+  const profiles = useAuthProfiles(workspaceId).data ?? [];
   const closeTab = useWorkspaceUI((s) => s.closeTab);
   const clearDraft = useWorkspaceUI((s) => s.clearDraft);
   const active = useMatch('/w/:workspaceId/r/:requestId/*');
@@ -87,6 +94,21 @@ export function CollectionsTree({ workspaceId }: { workspaceId: number }) {
       closeTab(workspaceId, r.id);
       clearDraft(r.id);
       if (activeRequestId === r.id) void navigate(`/w/${String(workspaceId)}`);
+    });
+  };
+
+  /** Opens "Copy as cURL" for a request: its unsaved edits if any, else what is stored. */
+  const openExport = async (r: RequestSummary) => {
+    const stored = await qc.query({
+      queryKey: qk.request(workspaceId, r.id),
+      queryFn: () => fetchRequest(workspaceId, r.id),
+    });
+    const spec = useWorkspaceUI.getState().drafts[r.id] ?? specOf(stored);
+    const folders = index ? folderPath(index, r.collectionId) : [];
+    setDialog({
+      type: 'export',
+      spec: cleanSpec(spec),
+      authNote: curlAuthNote(spec, profiles, folders),
     });
   };
 
@@ -175,6 +197,22 @@ export function CollectionsTree({ workspaceId }: { workspaceId: number }) {
           <Menu
             label={`Actions for request ${r.name}`}
             items={[
+              ...(r.protocol === 'websocket'
+                ? []
+                : [
+                    {
+                      label: 'Copy as cURL',
+                      onSelect: () => {
+                        run(() => openExport(r));
+                      },
+                    },
+                    {
+                      label: 'Replace with cURL…',
+                      onSelect: () => {
+                        setDialog({ type: 'replace', request: r });
+                      },
+                    },
+                  ]),
               {
                 label: 'Duplicate',
                 onSelect: () => {
@@ -260,6 +298,12 @@ export function CollectionsTree({ workspaceId }: { workspaceId: number }) {
                   label: 'New request',
                   onSelect: () => {
                     setDialog({ type: 'new-request', collectionId: c.id });
+                  },
+                },
+                {
+                  label: 'Import cURL…',
+                  onSelect: () => {
+                    setDialog({ type: 'import', collectionId: c.id });
                   },
                 },
                 {
@@ -462,7 +506,23 @@ function TreeDialogs({
         />
       );
     case 'import':
-      return <ImportDialog workspaceId={workspaceId} onClose={onClose} />;
+      return (
+        <ImportDialog
+          workspaceId={workspaceId}
+          collectionId={dialog.collectionId}
+          onClose={onClose}
+        />
+      );
+    case 'replace':
+      return (
+        <ImportDialog
+          workspaceId={workspaceId}
+          replace={{ id: dialog.request.id, name: dialog.request.name }}
+          onClose={onClose}
+        />
+      );
+    case 'export':
+      return <CurlExportDialog spec={dialog.spec} authNote={dialog.authNote} onClose={onClose} />;
   }
 }
 

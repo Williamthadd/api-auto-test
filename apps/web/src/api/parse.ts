@@ -181,8 +181,14 @@ export function parseRun(v: unknown): Run {
 export function parseRunPage(v: unknown): RunPage {
   const o = record(v, 'run list');
   const items = array(o.items, 'run list').map(parseRun);
-  const next = o.nextBefore;
-  return { items, nextBefore: typeof next === 'number' ? next : null };
+  const num = (v: unknown) => (typeof v === 'number' ? v : null);
+  return {
+    items,
+    nextBefore: num(o.nextBefore),
+    total: num(o.total),
+    page: num(o.page),
+    pageSize: num(o.pageSize),
+  };
 }
 
 export function parseMetrics(v: unknown): MetricSample[] {

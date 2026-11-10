@@ -324,6 +324,8 @@ export interface RunListFilter {
   status?: string;
   requestId?: number;
   before?: number;
+  /** 1-based page number: the response then carries the total. */
+  page?: number;
   limit?: number;
 }
 
@@ -335,6 +337,7 @@ export async function fetchRuns(workspaceId: number, f: RunListFilter = {}): Pro
         status: f.status,
         requestId: f.requestId,
         before: f.before,
+        page: f.page,
         limit: f.limit ?? 50,
       })}`,
     ),
@@ -354,6 +357,11 @@ export async function startRun(
   } & DatasetUse,
 ): Promise<Run> {
   return parseRun(await call(`${ws(workspaceId)}/runs`, 'POST', input));
+}
+
+/** Deletes finished runs with their results (all or none). */
+export async function deleteRuns(workspaceId: number, runIds: string[]): Promise<void> {
+  await call(`${ws(workspaceId)}/runs/delete`, 'POST', { ids: runIds });
 }
 
 export async function abortRun(workspaceId: number, runId: string): Promise<Run> {

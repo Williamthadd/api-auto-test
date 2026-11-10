@@ -34,6 +34,42 @@ Open <http://localhost:5173>. Dev mode signs you in as a local user who owns "De
 The testbed (`testbed/README.md`) is a target for every feature: REST methods, all auth types
 (bearer, basic, digest, API key, OAuth2, login flows, cookie sessions), GraphQL and WebSocket.
 
+### Import a cURL command
+
+Instead of filling in a request field by field, paste a cURL command, for example from your
+browser's developer tools (Network tab → right-click a request → *Copy as cURL*) or from API
+documentation:
+
+- **New request:** **Import** in the sidebar, paste the command, check the preview, choose the
+  folder and press **Import**. The request opens.
+- **Into a folder:** ⋯ on the folder → **Import cURL…** (the folder is preselected).
+- **Replace a request:** ⋯ on the request → **Replace with cURL…**. The command's method, URL,
+  headers, cookies, body and options replace the request's and are saved; its name, folder,
+  checks, auth and scripts stay.
+- **Existing request:** paste the command into its URL bar. The method, URL, headers, cookies, body
+  and options replace the current ones as unsaved changes; the name, checks, auth choice and
+  scripts stay. Save to keep it.
+
+Both the bash and the Windows (cmd) forms are understood, including `-X`, `-H`, `-d`/`--data-*`,
+`--json`, `-F`, `-u`, `-b`, `-G`, `-k`, `-L`, `-m` and `--max-redirs`. What cannot be imported (files
+such as `-d @body.json`, proxies, client certificates) is listed as a warning. Credentials in the
+command (an `Authorization` header, cookies) are stored as plain text in the request, and the import
+says so: move them to an auth profile or a secret environment variable to keep them encrypted.
+
+### Copy a request as cURL
+
+**cURL** in the request header (or ⋯ → **Copy as cURL** in the sidebar) shows the request, with
+any unsaved changes, as a bash command, with a **Copy** button. `{{variables}}` are kept as
+written, so the command can be pasted into another request here (see above) or run elsewhere
+after replacing them. Credentials from an auth profile are not included: its secrets never leave
+the server, and the dialog says so. WebSocket requests cannot be copied.
+
+### Request tabs
+
+Right-click a tab (or press the context-menu key on it) for **Close**, **Close others**, **Close
+tabs to the right** and **Close all**. Unsaved changes in the tabs being closed are discarded only
+after one confirmation.
+
 ### The same through the API
 
 ```sh
@@ -80,6 +116,12 @@ You can run several load tests at the same time: up to 5 per workspace by defaul
 run has its own live dashboard, and all of them are listed under **Runs**. One worker executes 5 at
 once (`WORKER_LOAD_SLOTS`); past that, runs wait in the queue. Together they add up on the target and
 on the machine running k6, so size them accordingly.
+
+**Runs** lists every load test (and, with *Kind: Debug sends*, every Send), newest first, a page
+at a time: choose 20, 50 or 100 per page, move with « ‹ › » or type a page number. Editors can
+delete finished runs with their results and logs, one at a time (**Delete** on the row) or several
+at once (tick them, then **Delete selected**). A queued or running run cannot be deleted: abort it
+first. Deleting cannot be undone.
 
 A run over the workspace quota (VUs, duration, concurrent runs, runs per day) is rejected, and the
 error names the limit that was hit. Quotas are stored per workspace (`workspace_quotas`). Runs can also be started
@@ -143,7 +185,7 @@ These are real gaps, not planned polish. Each is recorded in `docs/decisions.md`
   **no CPU or memory limits** and k6 runs as the worker's user.
 - OIDC authentication (`AUTH_MODE=oidc` is refused); only the dev user works.
 - A retention job for `run_metrics` and `audit_logs`.
-- Postman v2.1 and cURL import, collection export, HTML report export, and comparing two runs.
+- Postman v2.1 import, collection export, HTML report export, and comparing two runs.
 - DNS and HTTP-file allowlist verification (manual verification by an admin works).
 - WebSocket and GraphQL subscriptions, and WebSocket charts on the live dashboard (WebSocket
   runs report their expect checks and latency threshold, not live charts).

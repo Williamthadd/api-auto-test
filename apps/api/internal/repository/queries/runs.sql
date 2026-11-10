@@ -22,6 +22,26 @@ WHERE workspace_id = sqlc.arg('workspace_id')
 ORDER BY id DESC
 LIMIT ?;
 
+-- name: ListRunsPage :many
+SELECT * FROM runs
+WHERE workspace_id = sqlc.arg('workspace_id')
+  AND kind = sqlc.arg('kind')
+  AND (sqlc.narg('status') IS NULL OR status = sqlc.narg('status'))
+  AND (sqlc.narg('request_id') IS NULL OR request_id = sqlc.narg('request_id'))
+ORDER BY id DESC
+LIMIT ? OFFSET ?;
+
+-- name: CountRuns :one
+SELECT COUNT(*) FROM runs
+WHERE workspace_id = sqlc.arg('workspace_id')
+  AND kind = sqlc.arg('kind')
+  AND (sqlc.narg('status') IS NULL OR status = sqlc.narg('status'))
+  AND (sqlc.narg('request_id') IS NULL OR request_id = sqlc.narg('request_id'));
+
+-- name: DeleteFinishedRun :execrows
+-- Summaries, metrics and logs go with it (ON DELETE CASCADE). Active runs are never deleted.
+DELETE FROM runs WHERE public_id = ? AND workspace_id = ? AND status NOT IN ('queued', 'running');
+
 -- name: CountActiveRuns :one
 SELECT COUNT(*) FROM runs WHERE workspace_id = ? AND kind = 'load' AND status IN ('queued', 'running');
 

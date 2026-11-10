@@ -94,21 +94,19 @@ func (h *api) dryRunScript(c *gin.Context) (int, any, error) {
 type runsPage struct {
 	Items      []domain.Run `json:"items"`
 	NextBefore *uint64      `json:"nextBefore"`
+	// Set when the list is requested by page number.
+	Total    *int64 `json:"total,omitempty"`
+	Page     int    `json:"page,omitempty"`
+	PageSize int    `json:"pageSize,omitempty"`
 }
 
+// listRuns pages by number with ?page=N (and returns the total), or by cursor with ?before=.
 func (h *api) listRuns(c *gin.Context) (int, any, error) {
 	limit, ok := queryInt(c, "limit")
 	if !ok {
 		return 0, nil, handledError{}
 	}
 	f := service.RunFilter{Kind: domain.RunKind(c.Query("kind")), Status: domain.RunStatus(c.Query("status")), Limit: limit}
-	if raw := c.Query("before"); raw != "" {
-		n, err := strconv.ParseUint(raw, 10, 64)
-		if err != nil {
-			return 0, nil, badRequest("before must be a cursor from nextBefore")
-		}
-		f.Before = n
-	}
 	if raw := c.Query("requestId"); raw != "" {
 		n, err := strconv.ParseUint(raw, 10, 64)
 		if err != nil {
@@ -116,18 +114,73 @@ func (h *api) listRuns(c *gin.Context) (int, any, error) {
 		}
 		f.RequestID = &n
 	}
+	if raw := c.Query("page"); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil {
+			return 0, nil, badRequest("page must be a number")
+		}
+		runs, total, err := h.svc.ListRunsPage(c.Request.Context(), actorFrom(c), f, n)
+		if err != nil {
+			return 0, nil, err
+		}
+		size := limit
+		if size <= 0 || size > service.MaxRunsPage {
+			size = 50
+		}
+		return http.StatusOK, runsPage{Items: nonNilRuns(runs), Total: &total, Page: n, PageSize: size}, nil
+	}
+	if raw := c.Query("before"); raw != "" {
+		n, err := strconv.ParseUint(raw, 10, 64)
+		if err != nil {
+			return 0, nil, badRequest("before must be a cursor from nextBefore")
+		}
+		f.Before = n
+	}
 	runs, next, err := h.svc.ListRuns(c.Request.Context(), actorFrom(c), f)
 	if err != nil {
 		return 0, nil, err
 	}
-	page := runsPage{Items: runs}
-	if page.Items == nil {
-		page.Items = []domain.Run{}
-	}
+	page := runsPage{Items: nonNilRuns(runs)}
 	if next != 0 {
 		page.NextBefore = &next
 	}
 	return http.StatusOK, page, nil
+}
+
+func nonNilRuns(runs []domain.Run) []domain.Run {
+	if runs == nil {
+		return []domain.Run{}
+	}
+	return runs
+}
+
+func (h *api) deleteRun(c *gin.Context) (int, any, error) {
+	id, err := runParam(c)
+	if err != nil {
+		return 0, nil, err
+	}
+	_, err = h.svc.DeleteRuns(c.Request.Context(), actorFrom(c), []string{id})
+	return noContent, nil, err
+}
+
+// deleteRuns removes several finished runs: {"ids": [...]} → {"deleted": n}.
+func (h *api) deleteRuns(c *gin.Context) (int, any, error) {
+	var body struct {
+		IDs []string `json:"ids"`
+	}
+	if err := decodeJSON(c, &body); err != nil {
+		return 0, nil, err
+	}
+	for _, id := range body.IDs {
+		if !runIDRe.MatchString(id) {
+			return 0, nil, domain.NotFound("run")
+		}
+	}
+	n, err := h.svc.DeleteRuns(c.Request.Context(), actorFrom(c), body.IDs)
+	if err != nil {
+		return 0, nil, err
+	}
+	return http.StatusOK, map[string]int{"deleted": n}, nil
 }
 
 func (h *api) getRun(c *gin.Context) (int, any, error) {

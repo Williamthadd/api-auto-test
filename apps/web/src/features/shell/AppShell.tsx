@@ -3,6 +3,8 @@ import { useEffect, useState } from 'react';
 import { Link, NavLink, Outlet, useMatch, useNavigate } from 'react-router';
 import { createWorkspace } from '../../api/endpoints';
 import { qk } from '../../api/queryKeys';
+import { ContextMenu } from '../../components/ContextMenu';
+import type { MenuItem } from '../../components/Menu';
 import { ThemeSwitcher } from '../../components/ThemeSwitcher';
 import {
   Alert,
@@ -277,22 +279,31 @@ function RequestTabs({ workspaceId }: { workspaceId: number }) {
   // store selector return a new value every time and re-render forever.
   const tabs = useWorkspaceUI((s) => s.openTabs[String(workspaceId)]) ?? noTabs;
   const drafts = useWorkspaceUI((s) => s.drafts);
-  const closeTab = useWorkspaceUI((s) => s.closeTab);
+  const closeTabs = useWorkspaceUI((s) => s.closeTabs);
   const clearDraft = useWorkspaceUI((s) => s.clearDraft);
   const tree = useTree(workspaceId).data;
   const match = useMatch('/w/:workspaceId/r/:requestId/*');
   const activeId = match?.params.requestId ? Number(match.params.requestId) : null;
+  // The tab whose context menu is open, and where.
+  const [menu, setMenu] = useState<{ id: number; x: number; y: number } | null>(null);
   if (tabs.length === 0) return null;
 
-  const close = (id: number) => {
-    const saved = qc.getQueryData<StoredRequest>(qk.request(workspaceId, id));
-    const draft = drafts[id];
-    if (saved && isDirty(draft, specOf(saved)) && !window.confirm('Discard unsaved changes?'))
-      return;
-    clearDraft(id);
-    closeTab(workspaceId, id);
-    if (activeId === id) {
-      const rest = tabs.filter((t) => t !== id);
+  /** Closes tabs, asking once before discarding unsaved changes. */
+  const closeMany = (ids: readonly number[]) => {
+    if (ids.length === 0) return;
+    const unsaved = ids.filter((id) => {
+      const saved = qc.getQueryData<StoredRequest>(qk.request(workspaceId, id));
+      return saved !== undefined && isDirty(drafts[id], specOf(saved));
+    }).length;
+    const question =
+      ids.length === 1
+        ? 'Discard unsaved changes?'
+        : `Discard unsaved changes in ${String(unsaved)} ${unsaved === 1 ? 'request' : 'requests'}?`;
+    if (unsaved > 0 && !window.confirm(question)) return;
+    for (const id of ids) clearDraft(id);
+    closeTabs(workspaceId, ids);
+    if (activeId !== null && ids.includes(activeId)) {
+      const rest = tabs.filter((t) => !ids.includes(t));
       const next = rest[rest.length - 1];
       void navigate(
         next !== undefined
@@ -300,6 +311,41 @@ function RequestTabs({ workspaceId }: { workspaceId: number }) {
           : `/w/${String(workspaceId)}`,
       );
     }
+  };
+  const close = (id: number) => {
+    closeMany([id]);
+  };
+
+  const menuItems = (id: number): MenuItem[] => {
+    const i = tabs.indexOf(id);
+    return [
+      {
+        label: 'Close',
+        onSelect: () => {
+          close(id);
+        },
+      },
+      {
+        label: 'Close others',
+        disabled: tabs.length <= 1,
+        onSelect: () => {
+          closeMany(tabs.filter((t) => t !== id));
+        },
+      },
+      {
+        label: 'Close tabs to the right',
+        disabled: i === tabs.length - 1,
+        onSelect: () => {
+          closeMany(tabs.slice(i + 1));
+        },
+      },
+      {
+        label: 'Close all',
+        onSelect: () => {
+          closeMany(tabs);
+        },
+      },
+    ];
   };
 
   return (
@@ -319,6 +365,13 @@ function RequestTabs({ workspaceId }: { workspaceId: number }) {
         return (
           <div
             key={id}
+            onContextMenu={(e) => {
+              e.preventDefault();
+              // The context-menu key reports no pointer position: open below the tab instead.
+              const r = e.currentTarget.getBoundingClientRect();
+              const byKey = e.clientX === 0 && e.clientY === 0;
+              setMenu({ id, x: byKey ? r.left : e.clientX, y: byKey ? r.bottom : e.clientY });
+            }}
             className={`group flex items-center gap-1 rounded-t-md border border-b-0 px-2 py-1 text-sm ${selected ? 'border-zinc-200 bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-950' : 'border-transparent text-zinc-600 hover:bg-zinc-200 dark:text-zinc-400 dark:hover:bg-zinc-800'}`}
           >
             <button
@@ -349,6 +402,17 @@ function RequestTabs({ workspaceId }: { workspaceId: number }) {
           </div>
         );
       })}
+      {menu && (
+        <ContextMenu
+          x={menu.x}
+          y={menu.y}
+          label="Tab actions"
+          items={menuItems(menu.id)}
+          onClose={() => {
+            setMenu(null);
+          }}
+        />
+      )}
     </div>
   );
 }

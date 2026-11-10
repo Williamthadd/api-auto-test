@@ -342,6 +342,10 @@ export interface Run {
 export interface RunPage {
   items: Run[];
   nextBefore: number | null;
+  /** With a page number: how many runs match the filter, and the page shown. */
+  total: number | null;
+  page: number | null;
+  pageSize: number | null;
 }
 
 export interface MetricSample {

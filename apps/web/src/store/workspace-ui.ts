@@ -30,6 +30,8 @@ interface WorkspaceUIState {
   openTabs: Record<string, number[]>;
   openTab: (workspaceId: number, requestId: number) => void;
   closeTab: (workspaceId: number, requestId: number) => void;
+  /** Closes several tabs at once. */
+  closeTabs: (workspaceId: number, requestIds: readonly number[]) => void;
 
   /** Result of the last debug Send, by request id (not persisted). */
   lastSend: Record<number, DebugResult>;
@@ -68,6 +70,13 @@ export const useWorkspaceUI = create<WorkspaceUIState>()(
         set((s) => {
           const key = String(workspaceId);
           const tabs = (s.openTabs[key] ?? []).filter((id) => id !== requestId);
+          return { openTabs: { ...s.openTabs, [key]: tabs } };
+        });
+      },
+      closeTabs: (workspaceId, requestIds) => {
+        set((s) => {
+          const key = String(workspaceId);
+          const tabs = (s.openTabs[key] ?? []).filter((id) => !requestIds.includes(id));
           return { openTabs: { ...s.openTabs, [key]: tabs } };
         });
       },
