@@ -150,3 +150,25 @@ test('applyCredential as bearer, header and cookie', () => {
   assert.deepEqual(applyCredential({ as: 'header', name: 'X-A', prefix: 'K' }, 'T'), { header: ['X-A', 'K T'] });
   assert.deepEqual(applyCredential({ as: 'cookie', name: 'sid' }, 'T'), { cookie: ['sid', 'T'] });
 });
+
+test('oauthRequest sends extra parameters with a grant, but not with a refresh', () => {
+  const cfg = {
+    clientId: 'c',
+    clientAuth: 'body',
+    extraParams: [
+      ['realm', 'r1'],
+      ['otp', '123'],
+    ],
+  };
+  const pw = oauthRequest(cfg, { type: 'password', username: 'u' }, { password: 'p' });
+  assert.deepEqual(pw.fields.slice(-3), [
+    ['realm', 'r1'],
+    ['otp', '123'],
+    ['client_id', 'c'],
+  ]);
+  const rf = oauthRequest(cfg, { type: 'refresh_token', refreshToken: 'rt' }, {});
+  assert.equal(
+    rf.fields.some(([k]) => k === 'realm' || k === 'otp'),
+    false,
+  );
+});

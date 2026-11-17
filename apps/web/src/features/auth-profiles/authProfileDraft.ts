@@ -63,6 +63,7 @@ export const CONFIG_FIELDS: Record<AuthType, ConfigField[]> = {
     { key: 'clientId', label: 'Client ID', kind: 'text', required: true },
     { key: 'scope', label: 'Scope', kind: 'text' },
     { key: 'audience', label: 'Audience', kind: 'text' },
+    { key: 'extraParams', label: 'Other login parameters', kind: 'kv' },
     {
       key: 'clientAuth',
       label: 'Client authentication',
@@ -77,6 +78,7 @@ export const CONFIG_FIELDS: Record<AuthType, ConfigField[]> = {
     { key: 'username', label: 'Username', kind: 'text', required: true },
     { key: 'scope', label: 'Scope', kind: 'text' },
     { key: 'audience', label: 'Audience', kind: 'text' },
+    { key: 'extraParams', label: 'Other login parameters', kind: 'kv' },
     {
       key: 'clientAuth',
       label: 'Client authentication',

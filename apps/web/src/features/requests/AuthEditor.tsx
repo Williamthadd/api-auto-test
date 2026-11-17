@@ -1,7 +1,9 @@
-import { useId } from 'react';
+import { useId, useState } from 'react';
 import type { AuthMode, AuthProfile, Collection, RequestSpec } from '../../api/types';
 import { Alert, Badge, Button, Field, Select } from '../../components/ui';
 import { AuthTest } from '../auth-profiles/AuthTest';
+import { AutoAuthDialog } from '../auth-profiles/AutoAuthDialog';
+import { autoAuthTarget, isAutoAuth, isOAuthClient } from '../auth-profiles/autoAuth';
 import { authTypeLabel } from '../auth-profiles/authTypes';
 import { useWorkspaceId } from '../workspace/hooks';
 
@@ -41,9 +43,93 @@ export function AuthEditor({
       : spec.authMode === 'inherit'
         ? inherited.profile
         : undefined;
+  const autoClients = profiles.filter((p) => isAutoAuth(p.type));
+  const chosen =
+    spec.authMode === 'profile' && selected && isAutoAuth(selected.type) ? selected : undefined;
+  const inheritedAuto =
+    spec.authMode === 'inherit' && inherited.profile && isAutoAuth(inherited.profile.type)
+      ? inherited.profile
+      : undefined;
+  const shown = chosen ?? inheritedAuto;
+  // The Auto-Auth dialog: a new client, or the one to edit.
+  const [dialog, setDialog] = useState<{ edit?: AuthProfile } | null>(null);
 
   return (
     <div className="flex max-w-2xl flex-col gap-4">
+      <section
+        aria-label="Auto-Auth"
+        className="flex flex-col gap-3 rounded-lg border border-indigo-200 bg-indigo-50/50 p-3 dark:border-indigo-900 dark:bg-indigo-950/20"
+      >
+        <div>
+          <h3 className="text-sm font-semibold">Auto-Auth</h3>
+          <p className="text-xs text-zinc-600 dark:text-zinc-400">
+            Choose a login client and this request gets <code>Authorization: Bearer ‹token›</code>{' '}
+            with a fresh token every time it is sent, also in load tests. No token to copy.
+          </p>
+        </div>
+        <div className="flex flex-wrap items-end gap-2">
+          <Field label="Auto-Auth client" className="min-w-64 flex-1">
+            {(id) => (
+              <Select
+                id={id}
+                value={chosen ? String(chosen.id) : ''}
+                disabled={readOnly}
+                onChange={(e) => {
+                  if (e.target.value === '') onChange({ authMode: 'inherit', authProfileId: null });
+                  else onChange({ authMode: 'profile', authProfileId: Number(e.target.value) });
+                }}
+              >
+                <option value="">
+                  {inheritedAuto ? `Off (the folder's “${inheritedAuto.name}” applies)` : 'Off'}
+                </option>
+                {autoClients.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name}
+                  </option>
+                ))}
+              </Select>
+            )}
+          </Field>
+          {!readOnly && (
+            <Button
+              onClick={() => {
+                setDialog({});
+              }}
+            >
+              New client…
+            </Button>
+          )}
+          {!readOnly && chosen && isOAuthClient(chosen.type) && (
+            <Button
+              onClick={() => {
+                setDialog({ edit: chosen });
+              }}
+            >
+              Edit client…
+            </Button>
+          )}
+        </div>
+        {shown && (
+          <p className="text-sm">
+            Sent with <strong>{autoAuthTarget(shown)}</strong> from “{shown.name}”. Use{' '}
+            <strong>Test auth</strong> below to try the login.
+          </p>
+        )}
+      </section>
+      {dialog && (
+        <AutoAuthDialog
+          workspaceId={ws}
+          profile={dialog.edit}
+          onClose={() => {
+            setDialog(null);
+          }}
+          onSaved={(p) => {
+            setDialog(null);
+            onChange({ authMode: 'profile', authProfileId: p.id });
+          }}
+        />
+      )}
+
       <fieldset className="flex flex-col gap-2">
         <legend className="mb-1 text-xs font-medium text-zinc-600 dark:text-zinc-400">
           Authentication

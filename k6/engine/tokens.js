@@ -64,6 +64,11 @@ export function oauthRequest(cfg, grant, secrets) {
   if (grant.type === 'refresh_token') fields.push(['refresh_token', grant.refreshToken]);
   if (cfg.scope) fields.push(['scope', cfg.scope]);
   if (cfg.audience) fields.push(['audience', cfg.audience]);
+  // Further fields the token endpoint needs ([[name, value]], already resolved); a refresh
+  // carries only the refresh token.
+  if (grant.type !== 'refresh_token') {
+    for (const [name, value] of cfg.extraParams || []) fields.push([name, value]);
+  }
   let basic = null;
   if (cfg.clientAuth === 'basic') {
     basic = { id: cfg.clientId, secret: secrets.clientSecret || '' };

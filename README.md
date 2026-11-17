@@ -56,6 +56,26 @@ such as `-d @body.json`, proxies, client certificates) is listed as a warning. C
 command (an `Authorization` header, cookies) are stored as plain text in the request, and the import
 says so: move them to an auth profile or a secret environment variable to keep them encrypted.
 
+### Auto-Auth: log in automatically
+
+Instead of pasting a Bearer token into every request, let the request log in by itself:
+
+1. Open the request's **Auth** tab. Under **Auto-Auth**, press **New client…**.
+2. Paste the login (token) call as cURL, for example the OAuth2 / Keycloak token request with
+   `client_id`, `grant_type=password`, `username` and `password`, and press **Fill in from cURL**,
+   or fill in the token URL, client ID, username and password yourself. Other form fields the
+   login needs go under **Other login parameters**. Press **Create client**.
+3. The request now uses that client. Every **Send** and every load test asks the token URL for
+   an access token and adds `Authorization: Bearer <access_token>`; the token is refreshed when
+   it expires. Use **Test auth** to try the login.
+
+For other requests, just pick the client from the **Auto-Auth client** list. To give a whole
+folder Auto-Auth, set the client on the folder (⋯ → **Folder auth…**) and leave its requests on
+*Off* (they inherit it). The password and client secret are stored encrypted and never shown
+again; the token itself is never saved in a request or shown in the output (it appears as `***`).
+If a request still has a Bearer header you pasted by hand, its **Headers** tab offers to remove
+it, since Auto-Auth replaces it anyway.
+
 ### Copy a request as cURL
 
 **cURL** in the request header (or ⋯ → **Copy as cURL** in the sidebar) shows the request, with

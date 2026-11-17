@@ -101,7 +101,16 @@ type OAuth2Config struct {
 	Scope      string `json:"scope,omitempty"`
 	Audience   string `json:"audience,omitempty"`
 	ClientAuth string `json:"clientAuth"` // body | basic
+	// ExtraParams are further form fields the token endpoint needs, sent with the password and
+	// client-credentials grants (not with a refresh). They are configuration, not secrets.
+	ExtraParams []KV `json:"extraParams,omitempty"`
 }
+
+// oauthReservedParams are token-request fields the profile sets itself.
+var oauthReservedParams = []string{"grant_type", "client_id", "client_secret", "username", "password", "refresh_token", "scope", "audience"}
+
+// maxOAuthExtraParams bounds ExtraParams.
+const maxOAuthExtraParams = 20
 
 // LoginRequest is an arbitrary templated request performed to log in.
 // Secrets of the profile are referenced as {{$auth.<key>}}.
@@ -257,6 +266,16 @@ func normalizeOAuth2(cfg json.RawMessage, v *Validator, password bool) any {
 		v.Check(c.Username != "" && len(c.Username) <= 256, "config.username", "is required (max 256)")
 	} else {
 		v.Check(c.Username == "", "config.username", "is only used by the password grant")
+	}
+	if v.Check(len(c.ExtraParams) <= maxOAuthExtraParams, "config.extraParams", fmt.Sprintf("must have at most %d entries", maxOAuthExtraParams)) {
+		ValidateKVs(v, "config.extraParams", c.ExtraParams, KVQuery)
+		for i, kv := range c.ExtraParams {
+			name := strings.ToLower(strings.TrimSpace(kv.Key))
+			f := fmt.Sprintf("config.extraParams[%d].key", i)
+			if v.Check(name != "", f, "is required") {
+				v.Check(!slices.Contains(oauthReservedParams, name), f, fmt.Sprintf("%q is set by the profile itself", kv.Key))
+			}
+		}
 	}
 	return c
 }

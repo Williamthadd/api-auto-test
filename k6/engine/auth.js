@@ -153,7 +153,10 @@ export function createAuth(auth, deps) {
 
     let failure = 'no grant attempted';
     for (const grant of grants) {
-      const { fields, basic } = oauthRequest({ ...cfg, clientId }, grant, secrets);
+      const extraParams = (cfg.extraParams || [])
+        .filter((p) => p.enabled && p.key !== '')
+        .map((p) => [resolve(p.key), resolve(p.value || '')]);
+      const { fields, basic } = oauthRequest({ ...cfg, clientId, extraParams }, grant, secrets);
       const headers = { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json' };
       if (basic) headers.Authorization = `Basic ${encoding.b64encode(`${basic.id}:${basic.secret}`)}`;
       const tolerate = grant.type === 'refresh_token' ? [400, 401] : undefined;

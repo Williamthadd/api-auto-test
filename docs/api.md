@@ -124,7 +124,7 @@ Base path: `/api/v1`. Every resource lives under a workspace:
 | `bearer` | `prefix` (Bearer), `headerName` (Authorization) | `token`* |
 | `basic`, `digest` | `username`* | `password`* |
 | `api_key` | `in` (header\|query), `name`* | `value`* |
-| `oauth2_client_credentials` | `tokenUrl`*, `clientId`*, `scope`, `audience`, `clientAuth` (body\|basic) | `clientSecret`* |
+| `oauth2_client_credentials` | `tokenUrl`*, `clientId`*, `scope`, `audience`, `clientAuth` (body\|basic), `extraParams` (up to 20 `{key, value, enabled}` form fields sent with the grant, not with a refresh; not secret; names the profile sets itself are refused) | `clientSecret`* |
 | `oauth2_password` | the above, plus `username`* | `password`*, `clientSecret` |
 | `login_flow` | `request{method,url,headers,bodyType,body}`, `extract{from: json\|header\|cookie, path\|name}`, `apply{as: bearer\|header\|cookie, name, prefix}`, `scope` (once\|per-vu), `ttlSeconds` | any names; referenced as `{{$auth.<name>}}` |
 | `cookie_session` | `login?` (same shape as `request` above) | any names |

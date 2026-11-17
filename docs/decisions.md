@@ -605,3 +605,18 @@ rare. Deleting removes the run row; summaries, metrics and logs follow by `ON DE
 A bulk delete is one transaction, all or nothing, capped at 100 ids. Queued and running runs
 cannot be deleted (abort first), so a worker never loses the row it is writing to. Every delete is
 audited (`run.delete`).
+
+## Auto-Auth (follow-up)
+
+**D97. Auto-Auth applies the token at send time; it never writes it into the request.** The ask
+was to "autofill the Bearer header". Writing the token into the request's headers would store a
+live credential as plain request text (against the secrets rules), and it would stop working when
+the token expires, mid load test included. Auto-Auth is therefore a focused UI over the OAuth2
+auth profiles that already existed: the engine requests the token (per VU, refreshed before
+expiry, retried after a 401), sets `Authorization: Bearer` on every request, and masks it in all
+output. Additions: a per-request Auto-Auth client picker, a client dialog that is filled in from a
+pasted cURL of the token request (Keycloak-style public clients included: the client secret is
+optional for the password grant), and `extraParams` on OAuth2 profiles for further form fields a
+token endpoint needs. Extra parameters are configuration, not secrets, and are not sent with a
+refresh. A hand-written Authorization header is replaced by Auto-Auth, so the Headers tab says so
+and offers to remove it.

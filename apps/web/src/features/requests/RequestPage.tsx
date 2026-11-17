@@ -19,6 +19,7 @@ import {
   useTree,
   useWorkspaceId,
 } from '../workspace/hooks';
+import { autoAuthTarget, isAutoAuth } from '../auth-profiles/autoAuth';
 import { AuthEditor, type InheritedAuth } from './AuthEditor';
 import { BodyEditor } from './BodyEditor';
 import { ChecksEditor } from './ChecksEditor';
@@ -100,6 +101,21 @@ function RequestWorkspace({ stored, mode }: { stored: StoredRequest; mode: 'edit
     const from = path.find((c) => c.authProfileId !== null) ?? null;
     return { from, profile: profiles.find((p) => p.id === from?.authProfileId) };
   }, [treeData, stored.collectionId, profiles]);
+
+  // The Auto-Auth client this request uses (its own or the folder's), if any.
+  const autoAuth = useMemo(() => {
+    const p =
+      spec.authMode === 'profile'
+        ? profiles.find((x) => x.id === spec.authProfileId)
+        : spec.authMode === 'inherit'
+          ? inherited.profile
+          : undefined;
+    return p && isAutoAuth(p.type) ? p : undefined;
+  }, [spec.authMode, spec.authProfileId, profiles, inherited.profile]);
+  const manualAuthorization =
+    autoAuth !== undefined &&
+    autoAuthTarget(autoAuth).startsWith('Authorization') &&
+    spec.headers.some((h) => h.enabled && h.key.trim().toLowerCase() === 'authorization');
 
   // The nearest folder with a script: what runs when this request has none.
   const scriptFolder = useMemo(() => {
@@ -421,6 +437,34 @@ function RequestWorkspace({ stored, mode }: { stored: StoredRequest; mode: 'edit
               )}
               {tab === 'headers' && (
                 <div className="flex flex-col gap-4">
+                  {autoAuth && (
+                    <Alert tone={manualAuthorization ? 'warn' : 'info'}>
+                      <strong>{autoAuthTarget(autoAuth)}</strong> is added by Auto-Auth “
+                      {autoAuth.name}” each time the request is sent.
+                      {manualAuthorization && (
+                        <>
+                          {' '}
+                          This request also has its own Authorization header, which Auto-Auth
+                          replaces.{' '}
+                          {!readOnly && (
+                            <button
+                              type="button"
+                              className="font-medium underline underline-offset-2"
+                              onClick={() => {
+                                update({
+                                  headers: spec.headers.filter(
+                                    (h) => h.key.trim().toLowerCase() !== 'authorization',
+                                  ),
+                                });
+                              }}
+                            >
+                              Remove the manual header
+                            </button>
+                          )}
+                        </>
+                      )}
+                    </Alert>
+                  )}
                   <KeyValueEditor
                     label="Headers"
                     rows={spec.headers}
