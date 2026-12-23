@@ -69,12 +69,16 @@ type Config struct {
 	RunsDisabled        bool     // RUNS_DISABLED: global kill switch
 	GuardBlockedCIDRs   []string // GUARD_BLOCKED_CIDRS: extra ranges (e.g. cluster networks)
 	K6Binary            string   // K6_BIN
-	EngineDir           string   // ENGINE_DIR: k6/engine scripts copied into each run dir
-	WorkDir             string   // RUN_WORK_DIR: parent of per-run temp dirs
-	WorkerLoadSlots     int      // concurrent load runs per worker
-	WorkerDebugSlots    int      // concurrent debug sends per worker
-	DebugTimeout        time.Duration
-	MaxRunDuration      time.Duration
+	// LoopbackTargetHost (LOOPBACK_TARGET_HOST) is the machine that "localhost"
+	// and "127.0.0.1" mean in a target URL. Empty: the worker's own machine. A
+	// containerized worker sets it to the Docker host.
+	LoopbackTargetHost string
+	EngineDir          string // ENGINE_DIR: k6/engine scripts copied into each run dir
+	WorkDir            string // RUN_WORK_DIR: parent of per-run temp dirs
+	WorkerLoadSlots    int    // concurrent load runs per worker
+	WorkerDebugSlots   int    // concurrent debug sends per worker
+	DebugTimeout       time.Duration
+	MaxRunDuration     time.Duration
 }
 
 // IsProduction reports whether the process runs with production defaults.
@@ -276,6 +280,7 @@ func FromLookup(lookup LookupFunc) (Config, error) {
 		}
 	}
 	cfg.K6Binary = orDefault(get("K6_BIN"), "k6")
+	cfg.LoopbackTargetHost = get("LOOPBACK_TARGET_HOST")
 	cfg.EngineDir = orDefault(get("ENGINE_DIR"), "k6/engine")
 	cfg.WorkDir = orDefault(get("RUN_WORK_DIR"), filepath.Join(os.TempDir(), "aat-runs"))
 	for _, n := range []struct {

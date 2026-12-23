@@ -61,6 +61,9 @@ type Inputs struct {
 	Auth           map[string]string // auth profile secrets by key
 	// BlockedCIDRs come from the target guard; empty when private targets are allowed.
 	BlockedCIDRs []string
+	// LoopbackIP, when set, is where k6 connects for "localhost" and
+	// "127.0.0.1". The URL and Host header stay as written.
+	LoopbackIP   string
 	MaxDebugBody int
 	// MaxDebugBinary is the raw size up to which a binary debug response is returned whole.
 	MaxDebugBinary int
@@ -220,6 +223,9 @@ func Build(in Inputs) (Plan, error) {
 		"insecureSkipTLSVerify": req.InsecureSkipTLS,
 		"setupTimeout":          "60s",
 		"teardownTimeout":       "60s",
+	}
+	if in.LoopbackIP != "" {
+		options["hosts"] = map[string]string{"localhost": in.LoopbackIP, "127.0.0.1": in.LoopbackIP}
 	}
 	if keepCookies {
 		// k6 clears a VU's cookie jar every iteration by default, which would drop the session.

@@ -1,0 +1,14 @@
+# Nothing secret or host-built goes into an image.
+.env
+.env.*
+.git
+bin
+tmp
+docs
+**/node_modules
+**/dist
+**/*.tsbuildinfo
+**/.vite
+**/coverage
+**/*.log
+**/.DS_Store

@@ -620,3 +620,20 @@ optional for the password grant), and `extraParams` on OAuth2 profiles for furth
 token endpoint needs. Extra parameters are configuration, not secrets, and are not sent with a
 refresh. A hand-written Authorization header is replaced by Auto-Auth, so the Headers tab says so
 and offers to remove it.
+
+## Running in Docker (follow-up)
+
+**D98. `docker compose up` runs the whole app.** The root `compose.yaml` includes the infrastructure
+file `make dev` uses, so both share the MySQL volume. One image holds the Go binaries and k6 (built
+unmodified from upstream source); nginx serves the built UI and proxies `/api`, so the browser still
+sees one origin. A one-shot `setup` service migrates and, when `.env` has no
+`APP_ENCRYPTION_KEY`, generates one into a volume. nginx answers only to `localhost` and
+`127.0.0.1`: dev mode has no login, and the Vite dev server's Host check is not there to stop DNS
+rebinding.
+
+**D99. `localhost` targets mean the Docker host.** In a container, `localhost` is the container, which
+would break saved URLs and every service a user runs on their machine. `LOOPBACK_TARGET_HOST` makes
+the worker resolve that host and pass it to k6's `hosts` option for `localhost` and `127.0.0.1`;
+the URL and Host header stay as written. It applies only with `ALLOW_PRIVATE_TARGETS=true`. `[::1]`
+is not redirected.
+

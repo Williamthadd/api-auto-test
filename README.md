@@ -7,7 +7,44 @@ MySQL and Redis.
 > Status: **phase 8 (hardening and docs)**. All phases of [docs/PROMPT.md](docs/PROMPT.md) §10 have
 > a working core. The list of what is **not** built yet is at the end of this file.
 
-## Quick start (about 10 minutes, mostly downloads)
+## Run everything in Docker
+
+The only prerequisite is Docker with Compose v2.20+ (Docker Desktop is enough). No Go, Node.js or
+make. From the repository root:
+
+```sh
+docker compose up -d --build
+```
+
+The first build takes a few minutes. Then open <http://localhost:5173>. This runs MySQL, Redis, the
+testbed, the migrations, the API, the worker (with k6) and the web UI, all bound to 127.0.0.1.
+
+| To | Do |
+| --- | --- |
+| Stop, keeping the data | `docker compose down` (or stop the `aat` group in Docker Desktop) |
+| Start again | `docker compose up -d` |
+| Apply code changes (`git pull`) | `docker compose up -d --build` |
+| See logs | `docker compose logs -f api worker` |
+| Delete all data | `docker compose down -v` (cannot be undone) |
+
+The containers restart by themselves when Docker starts, unless you stopped them. To have the app
+ready after a reboot, let Docker Desktop start at login (Settings → General).
+
+- **Targets on your own computer:** `http://localhost:PORT` and `http://127.0.0.1:PORT` reach your
+  computer, not the worker container, so URLs work as they do with `make dev`. The testbed stays at
+  `http://127.0.0.1:8090`. On Linux the service must listen on more than loopback.
+- **API:** same origin as the UI, `http://localhost:5173/api/v1/…` (port 8088 is not published).
+- **Settings:** `.env` in the repository root is optional and used if present (`WEB_PORT`, limits,
+  passwords, …).
+- **Encryption key:** `APP_ENCRYPTION_KEY` from `.env` wins. Without one, a key is generated into the
+  `aat_app-secrets` volume. Keep whichever you use: stored secrets are unreadable with another key,
+  also when switching between Docker and `make dev`.
+- **Data** is shared with `make dev` (same MySQL volume). Do not run both at once: first
+  `docker compose stop web api worker`.
+
+The login-less dev mode is used, so keep this on your own machine (see [Security](#security)).
+
+## Quick start for development (about 10 minutes, mostly downloads)
 
 Prerequisites: Go 1.27+, Node.js 24+ (see `apps/web/.nvmrc`), Docker with Compose v2, GNU make and bash.
 

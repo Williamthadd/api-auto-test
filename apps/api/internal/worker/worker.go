@@ -37,6 +37,7 @@ type Config struct {
 	WorkDir        string // parent of per-run directories
 	EngineDir      string // k6/engine
 	BlockedCIDRs   []string
+	LoopbackIP     string // where k6 connects for localhost targets; empty = this machine
 	Limits         domain.Limits
 	DebugTimeout   time.Duration
 	MaxRunDuration time.Duration
@@ -278,7 +279,7 @@ func (w *Worker) execute(ctx context.Context, job *service.RunJob) (service.RunO
 	in := runplan.Inputs{
 		Mode: job.Kind, Request: job.Request, Load: job.Load, EnvSecrets: job.EnvSecrets, Auth: job.AuthSecrets,
 		AuthTest: job.Request.AuthTest, AllowedHosts: job.Request.AllowedHosts, DatasetSecrets: job.DatasetSecrets,
-		BlockedCIDRs: w.cfg.BlockedCIDRs, MaxDebugBody: w.cfg.Limits.MaxDebugBodyBytes + 4096, // masked, then cut
+		BlockedCIDRs: w.cfg.BlockedCIDRs, LoopbackIP: w.cfg.LoopbackIP, MaxDebugBody: w.cfg.Limits.MaxDebugBodyBytes + 4096, // masked, then cut
 		MaxDebugBinary: w.cfg.Limits.MaxDebugBinaryBytes,
 		DebugTimeout:   w.cfg.DebugTimeout, MaxRunDuration: w.cfg.MaxRunDuration, UserAgent: w.cfg.UserAgent,
 	}

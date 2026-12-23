@@ -50,7 +50,8 @@ apps/web/src/        api/ (fetch client, types mirroring the Go JSON, parse guar
                      store/ (theme, workspace-ui), test/ (routeFetch/renderApp helpers)
 k6/engine/           fixed k6 engine scripts (phase 2)
 testbed/             Go module: local target server for integration tests (stdlib net/http)
-deploy/              docker-compose.yml, docker/*.Dockerfile
+compose.yaml         the whole app in Docker (includes deploy/docker-compose.yml)
+deploy/              docker-compose.yml (MySQL, Redis, testbed), docker/ (Dockerfiles, nginx, entrypoint)
 scripts/             dev.sh (runs api+worker+web), with-env.sh (exports .env for a command)
 docs/                architecture.md, security.md, decisions.md, licenses.md, reference/schema.sql
 ```
@@ -62,6 +63,7 @@ k6/engine/: `main.js` (entry; never generated), `vars.js` `random.js` `jsonpath.
 
 | Command | What it does |
 | --- | --- |
+| `docker compose up -d --build` | the whole app in Docker on http://localhost:5173 (no Go/Node needed) |
 | `make dev` | `.env` if missing → web deps → `infra-up` → `migrate-up` → build → run api + worker + web |
 | `make test` | Go unit tests (race) + engine tests (`node --test`) + Vitest. Integration tests skip unless `AAT_TEST_*` set |
 | `make test-integration` | `infra-up`, then all Go tests incl. MySQL/Redis and end-to-end k6 runs against the testbed |

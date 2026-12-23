@@ -2,6 +2,7 @@ package runplan
 
 import (
 	"encoding/json"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -428,5 +429,40 @@ func TestBuildDryRunAndIterations(t *testing.T) {
 	_ = json.Unmarshal(p.Config, &cfg)
 	if !cfg.Debug.Send || scenarioOf(p)["iterations"] != float64(1) {
 		t.Errorf("default debug run: send=%v scenario=%v", cfg.Debug.Send, scenarioOf(p))
+	}
+}
+
+func TestBuildLoopbackRedirect(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		ip   string
+		want map[string]string
+	}{
+		{"unset leaves localhost alone", "", nil},
+		{"set redirects both spellings", "192.168.65.254",
+			map[string]string{"localhost": "192.168.65.254", "127.0.0.1": "192.168.65.254"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p, err := Build(Inputs{
+				Mode: domain.RunKindDebug, LoopbackIP: tc.ip, DebugTimeout: time.Second,
+				Request: domain.RunRequestSnapshot{Request: domain.RequestSpec{
+					Protocol: domain.ProtocolREST, Method: "GET", URL: "http://localhost:8090/items",
+				}},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var cfg struct {
+				Options struct {
+					Hosts map[string]string `json:"hosts"`
+				} `json:"options"`
+			}
+			if err := json.Unmarshal(p.Config, &cfg); err != nil {
+				t.Fatal(err)
+			}
+			if !maps.Equal(cfg.Options.Hosts, tc.want) {
+				t.Errorf("hosts = %v, want %v", cfg.Options.Hosts, tc.want)
+			}
+		})
 	}
 }

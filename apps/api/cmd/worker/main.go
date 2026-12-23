@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"net"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -78,11 +79,19 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	var loopbackIP string
+	// Only with private targets allowed: otherwise localhost is refused anyway.
+	if cfg.LoopbackTargetHost != "" && cfg.AllowPrivateTargets {
+		if loopbackIP, err = resolveIP(ctx, cfg.LoopbackTargetHost); err != nil {
+			return fmt.Errorf("LOOPBACK_TARGET_HOST: %w", err)
+		}
+		logger.Info("localhost targets are redirected", "host", cfg.LoopbackTargetHost, "ip", loopbackIP)
+	}
 	id := workerID()
 	svc := service.New(repository.NewStore(db), cfg.Keyring, cfg.Limits, logger)
 	w := worker.New(worker.Config{
 		ID: id, LoadSlots: cfg.WorkerLoadSlots, DebugSlots: cfg.WorkerDebugSlots,
-		WorkDir: cfg.WorkDir, EngineDir: engineDir, BlockedCIDRs: g.BlockedCIDRs(), Limits: cfg.Limits,
+		WorkDir: cfg.WorkDir, EngineDir: engineDir, BlockedCIDRs: g.BlockedCIDRs(), LoopbackIP: loopbackIP, Limits: cfg.Limits,
 		DebugTimeout: cfg.DebugTimeout, MaxRunDuration: cfg.MaxRunDuration,
 		UserAgent: "api-auto-test/" + version.Get().Version + " (k6)",
 	}, svc, queue.NewQueue(rdb, ""), &runner.Local{Binary: k6Path}, logger)
@@ -120,6 +129,25 @@ func run() error {
 	}
 	logger.Info("stopped")
 	return err
+}
+
+// resolveIP returns one address of host, preferring IPv4.
+func resolveIP(ctx context.Context, host string) (string, error) {
+	rctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	addrs, err := net.DefaultResolver.LookupNetIP(rctx, "ip", host)
+	if err != nil {
+		return "", fmt.Errorf("resolve %q: %w", host, err)
+	}
+	if len(addrs) == 0 {
+		return "", fmt.Errorf("resolve %q: no addresses", host)
+	}
+	for _, a := range addrs {
+		if a.Unmap().Is4() {
+			return a.Unmap().String(), nil
+		}
+	}
+	return addrs[0].String(), nil
 }
 
 // findK6 resolves the k6 binary. An explicit K6_BIN is used as given. When it

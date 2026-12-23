@@ -1,17 +1,18 @@
-# Local development infrastructure. Run through the Makefile:
-#   make infra-up / infra-down / infra-logs
-# Values come from the repo-root .env (see .env.example). All ports bind to
-# 127.0.0.1 so nothing is exposed on the LAN.
+# Local infrastructure. `make infra-up / infra-down / infra-logs` uses it for
+# development; the root compose.yaml includes it to run the whole app in Docker.
+# Values come from the repo-root .env (see .env.example), optional for the
+# latter. All ports bind to 127.0.0.1 so nothing is exposed on the LAN.
 name: aat
 
 services:
   mysql:
     image: mysql:8.4
+    restart: unless-stopped
     environment:
-      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?set MYSQL_ROOT_PASSWORD in .env}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-change-me-root}
       MYSQL_DATABASE: aat
       MYSQL_USER: aat
-      MYSQL_PASSWORD: ${MYSQL_PASSWORD:?set MYSQL_PASSWORD in .env}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:-change-me}
     command:
       - --character-set-server=utf8mb4
       - --collation-server=utf8mb4_0900_ai_ci
@@ -30,6 +31,7 @@ services:
 
   redis:
     image: redis:8.2-alpine
+    restart: unless-stopped
     # Ephemeral by design: the queue holds no data worth persisting in dev.
     command: ["redis-server", "--save", "", "--appendonly", "no"]
     ports:
@@ -41,6 +43,7 @@ services:
       retries: 20
 
   testbed:
+    restart: unless-stopped
     build:
       context: ../testbed
       dockerfile: ../deploy/docker/testbed.Dockerfile
