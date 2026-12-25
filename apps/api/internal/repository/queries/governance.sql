@@ -8,7 +8,7 @@ SELECT * FROM workspace_quotas WHERE workspace_id = ?;
 
 -- name: UpdateQuota :execrows
 UPDATE workspace_quotas
-SET max_vus = ?, max_duration_sec = ?, max_concurrent_runs = ?, max_runs_per_day = ?
+SET max_vus = ?, max_duration_sec = ?, max_concurrent_runs = ?, max_runs_per_day = ?, max_flow_runs_per_day = ?
 WHERE workspace_id = ?;
 
 -- Target allowlist --------------------------------------------------------

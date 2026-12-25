@@ -52,9 +52,10 @@ func (q *Queries) ClaimRun(ctx context.Context, arg ClaimRunParams) (int64, erro
 }
 
 const countActiveRuns = `-- name: CountActiveRuns :one
-SELECT COUNT(*) FROM runs WHERE workspace_id = ? AND kind = 'load' AND status IN ('queued', 'running')
+SELECT COUNT(*) FROM runs WHERE workspace_id = ? AND kind IN ('load', 'flow') AND status IN ('queued', 'running')
 `
 
+// Load tests and flows share the concurrency limit; debug sends are exempt.
 func (q *Queries) CountActiveRuns(ctx context.Context, workspaceID uint64) (int64, error) {
 	row := q.db.QueryRowContext(ctx, countActiveRuns, workspaceID)
 	var count int64
@@ -68,6 +69,7 @@ WHERE workspace_id = ?
   AND kind = ?
   AND (? IS NULL OR status = ?)
   AND (? IS NULL OR request_id = ?)
+  AND (? IS NULL OR flow_id = ?)
 `
 
 type CountRunsParams struct {
@@ -75,6 +77,7 @@ type CountRunsParams struct {
 	Kind        RunsKind
 	Status      NullRunsStatus
 	RequestID   sql.NullInt64
+	FlowID      sql.NullInt64
 }
 
 func (q *Queries) CountRuns(ctx context.Context, arg CountRunsParams) (int64, error) {
@@ -85,6 +88,8 @@ func (q *Queries) CountRuns(ctx context.Context, arg CountRunsParams) (int64, er
 		arg.Status,
 		arg.RequestID,
 		arg.RequestID,
+		arg.FlowID,
+		arg.FlowID,
 	)
 	var count int64
 	err := row.Scan(&count)
@@ -92,16 +97,17 @@ func (q *Queries) CountRuns(ctx context.Context, arg CountRunsParams) (int64, er
 }
 
 const countRunsSince = `-- name: CountRunsSince :one
-SELECT COUNT(*) FROM runs WHERE workspace_id = ? AND kind = 'load' AND queued_at >= ?
+SELECT COUNT(*) FROM runs WHERE workspace_id = ? AND kind = ? AND queued_at >= ?
 `
 
 type CountRunsSinceParams struct {
 	WorkspaceID uint64
+	Kind        RunsKind
 	QueuedAt    time.Time
 }
 
 func (q *Queries) CountRunsSince(ctx context.Context, arg CountRunsSinceParams) (int64, error) {
-	row := q.db.QueryRowContext(ctx, countRunsSince, arg.WorkspaceID, arg.QueuedAt)
+	row := q.db.QueryRowContext(ctx, countRunsSince, arg.WorkspaceID, arg.Kind, arg.QueuedAt)
 	var count int64
 	err := row.Scan(&count)
 	return count, err
@@ -109,9 +115,9 @@ func (q *Queries) CountRunsSince(ctx context.Context, arg CountRunsSinceParams) 
 
 const createRun = `-- name: CreateRun :exec
 
-INSERT INTO runs (public_id, kind, workspace_id, created_by, request_id, environment_id, load_profile_id,
+INSERT INTO runs (public_id, kind, workspace_id, created_by, request_id, flow_id, environment_id, load_profile_id,
                   dataset_id, dataset_strategy, request_snapshot, load_snapshot, target_host)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 `
 
 type CreateRunParams struct {
@@ -120,6 +126,7 @@ type CreateRunParams struct {
 	WorkspaceID     uint64
 	CreatedBy       uint64
 	RequestID       sql.NullInt64
+	FlowID          sql.NullInt64
 	EnvironmentID   sql.NullInt64
 	LoadProfileID   sql.NullInt64
 	DatasetID       sql.NullInt64
@@ -138,6 +145,7 @@ func (q *Queries) CreateRun(ctx context.Context, arg CreateRunParams) error {
 		arg.WorkspaceID,
 		arg.CreatedBy,
 		arg.RequestID,
+		arg.FlowID,
 		arg.EnvironmentID,
 		arg.LoadProfileID,
 		arg.DatasetID,
@@ -209,7 +217,7 @@ func (q *Queries) FinishRun(ctx context.Context, arg FinishRunParams) (int64, er
 }
 
 const getRun = `-- name: GetRun :one
-SELECT id, public_id, workspace_id, created_by, request_id, environment_id, load_profile_id, request_snapshot, load_snapshot, target_host, status, k6_exit_code, error_message, runner_ref, queued_at, started_at, finished_at, kind, dataset_id, dataset_strategy, log_lines_dropped, heartbeat_at, abort_requested_at FROM runs WHERE public_id = ? AND workspace_id = ?
+SELECT id, public_id, workspace_id, created_by, request_id, environment_id, load_profile_id, request_snapshot, load_snapshot, target_host, status, k6_exit_code, error_message, runner_ref, queued_at, started_at, finished_at, dataset_id, dataset_strategy, log_lines_dropped, heartbeat_at, abort_requested_at, kind, flow_id FROM runs WHERE public_id = ? AND workspace_id = ?
 `
 
 type GetRunParams struct {
@@ -238,18 +246,19 @@ func (q *Queries) GetRun(ctx context.Context, arg GetRunParams) (Run, error) {
 		&i.QueuedAt,
 		&i.StartedAt,
 		&i.FinishedAt,
-		&i.Kind,
 		&i.DatasetID,
 		&i.DatasetStrategy,
 		&i.LogLinesDropped,
 		&i.HeartbeatAt,
 		&i.AbortRequestedAt,
+		&i.Kind,
+		&i.FlowID,
 	)
 	return i, err
 }
 
 const getRunByPublicID = `-- name: GetRunByPublicID :one
-SELECT id, public_id, workspace_id, created_by, request_id, environment_id, load_profile_id, request_snapshot, load_snapshot, target_host, status, k6_exit_code, error_message, runner_ref, queued_at, started_at, finished_at, kind, dataset_id, dataset_strategy, log_lines_dropped, heartbeat_at, abort_requested_at FROM runs WHERE public_id = ?
+SELECT id, public_id, workspace_id, created_by, request_id, environment_id, load_profile_id, request_snapshot, load_snapshot, target_host, status, k6_exit_code, error_message, runner_ref, queued_at, started_at, finished_at, dataset_id, dataset_strategy, log_lines_dropped, heartbeat_at, abort_requested_at, kind, flow_id FROM runs WHERE public_id = ?
 `
 
 func (q *Queries) GetRunByPublicID(ctx context.Context, publicID string) (Run, error) {
@@ -273,12 +282,13 @@ func (q *Queries) GetRunByPublicID(ctx context.Context, publicID string) (Run, e
 		&i.QueuedAt,
 		&i.StartedAt,
 		&i.FinishedAt,
-		&i.Kind,
 		&i.DatasetID,
 		&i.DatasetStrategy,
 		&i.LogLinesDropped,
 		&i.HeartbeatAt,
 		&i.AbortRequestedAt,
+		&i.Kind,
+		&i.FlowID,
 	)
 	return i, err
 }
@@ -575,11 +585,12 @@ func (q *Queries) ListRunSummaries(ctx context.Context, runIds []uint64) ([]RunS
 }
 
 const listRuns = `-- name: ListRuns :many
-SELECT id, public_id, workspace_id, created_by, request_id, environment_id, load_profile_id, request_snapshot, load_snapshot, target_host, status, k6_exit_code, error_message, runner_ref, queued_at, started_at, finished_at, kind, dataset_id, dataset_strategy, log_lines_dropped, heartbeat_at, abort_requested_at FROM runs
+SELECT id, public_id, workspace_id, created_by, request_id, environment_id, load_profile_id, request_snapshot, load_snapshot, target_host, status, k6_exit_code, error_message, runner_ref, queued_at, started_at, finished_at, dataset_id, dataset_strategy, log_lines_dropped, heartbeat_at, abort_requested_at, kind, flow_id FROM runs
 WHERE workspace_id = ?
   AND kind = ?
   AND (? IS NULL OR status = ?)
   AND (? IS NULL OR request_id = ?)
+  AND (? IS NULL OR flow_id = ?)
   AND id < ?
 ORDER BY id DESC
 LIMIT ?
@@ -590,6 +601,7 @@ type ListRunsParams struct {
 	Kind        RunsKind
 	Status      NullRunsStatus
 	RequestID   sql.NullInt64
+	FlowID      sql.NullInt64
 	BeforeID    uint64
 	Limit       int32
 }
@@ -602,6 +614,8 @@ func (q *Queries) ListRuns(ctx context.Context, arg ListRunsParams) ([]Run, erro
 		arg.Status,
 		arg.RequestID,
 		arg.RequestID,
+		arg.FlowID,
+		arg.FlowID,
 		arg.BeforeID,
 		arg.Limit,
 	)
@@ -630,12 +644,13 @@ func (q *Queries) ListRuns(ctx context.Context, arg ListRunsParams) ([]Run, erro
 			&i.QueuedAt,
 			&i.StartedAt,
 			&i.FinishedAt,
-			&i.Kind,
 			&i.DatasetID,
 			&i.DatasetStrategy,
 			&i.LogLinesDropped,
 			&i.HeartbeatAt,
 			&i.AbortRequestedAt,
+			&i.Kind,
+			&i.FlowID,
 		); err != nil {
 			return nil, err
 		}
@@ -651,11 +666,12 @@ func (q *Queries) ListRuns(ctx context.Context, arg ListRunsParams) ([]Run, erro
 }
 
 const listRunsPage = `-- name: ListRunsPage :many
-SELECT id, public_id, workspace_id, created_by, request_id, environment_id, load_profile_id, request_snapshot, load_snapshot, target_host, status, k6_exit_code, error_message, runner_ref, queued_at, started_at, finished_at, kind, dataset_id, dataset_strategy, log_lines_dropped, heartbeat_at, abort_requested_at FROM runs
+SELECT id, public_id, workspace_id, created_by, request_id, environment_id, load_profile_id, request_snapshot, load_snapshot, target_host, status, k6_exit_code, error_message, runner_ref, queued_at, started_at, finished_at, dataset_id, dataset_strategy, log_lines_dropped, heartbeat_at, abort_requested_at, kind, flow_id FROM runs
 WHERE workspace_id = ?
   AND kind = ?
   AND (? IS NULL OR status = ?)
   AND (? IS NULL OR request_id = ?)
+  AND (? IS NULL OR flow_id = ?)
 ORDER BY id DESC
 LIMIT ? OFFSET ?
 `
@@ -665,6 +681,7 @@ type ListRunsPageParams struct {
 	Kind        RunsKind
 	Status      NullRunsStatus
 	RequestID   sql.NullInt64
+	FlowID      sql.NullInt64
 	Limit       int32
 	Offset      int32
 }
@@ -677,6 +694,8 @@ func (q *Queries) ListRunsPage(ctx context.Context, arg ListRunsPageParams) ([]R
 		arg.Status,
 		arg.RequestID,
 		arg.RequestID,
+		arg.FlowID,
+		arg.FlowID,
 		arg.Limit,
 		arg.Offset,
 	)
@@ -705,12 +724,13 @@ func (q *Queries) ListRunsPage(ctx context.Context, arg ListRunsPageParams) ([]R
 			&i.QueuedAt,
 			&i.StartedAt,
 			&i.FinishedAt,
-			&i.Kind,
 			&i.DatasetID,
 			&i.DatasetStrategy,
 			&i.LogLinesDropped,
 			&i.HeartbeatAt,
 			&i.AbortRequestedAt,
+			&i.Kind,
+			&i.FlowID,
 		); err != nil {
 			return nil, err
 		}

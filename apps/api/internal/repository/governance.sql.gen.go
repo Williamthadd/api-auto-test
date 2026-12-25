@@ -85,7 +85,7 @@ func (q *Queries) GetAllowlistEntry(ctx context.Context, arg GetAllowlistEntryPa
 }
 
 const getQuota = `-- name: GetQuota :one
-SELECT workspace_id, max_vus, max_duration_sec, max_concurrent_runs, max_runs_per_day FROM workspace_quotas WHERE workspace_id = ?
+SELECT workspace_id, max_vus, max_duration_sec, max_concurrent_runs, max_runs_per_day, max_flow_runs_per_day FROM workspace_quotas WHERE workspace_id = ?
 `
 
 func (q *Queries) GetQuota(ctx context.Context, workspaceID uint64) (WorkspaceQuota, error) {
@@ -97,12 +97,13 @@ func (q *Queries) GetQuota(ctx context.Context, workspaceID uint64) (WorkspaceQu
 		&i.MaxDurationSec,
 		&i.MaxConcurrentRuns,
 		&i.MaxRunsPerDay,
+		&i.MaxFlowRunsPerDay,
 	)
 	return i, err
 }
 
 const getQuotaForUpdate = `-- name: GetQuotaForUpdate :one
-SELECT workspace_id, max_vus, max_duration_sec, max_concurrent_runs, max_runs_per_day FROM workspace_quotas WHERE workspace_id = ? FOR UPDATE
+SELECT workspace_id, max_vus, max_duration_sec, max_concurrent_runs, max_runs_per_day, max_flow_runs_per_day FROM workspace_quotas WHERE workspace_id = ? FOR UPDATE
 `
 
 // Locks the quota row so concurrent run starts in one workspace serialize.
@@ -115,6 +116,7 @@ func (q *Queries) GetQuotaForUpdate(ctx context.Context, workspaceID uint64) (Wo
 		&i.MaxDurationSec,
 		&i.MaxConcurrentRuns,
 		&i.MaxRunsPerDay,
+		&i.MaxFlowRunsPerDay,
 	)
 	return i, err
 }
@@ -304,7 +306,7 @@ func (q *Queries) MarkAllowlistVerified(ctx context.Context, arg MarkAllowlistVe
 
 const updateQuota = `-- name: UpdateQuota :execrows
 UPDATE workspace_quotas
-SET max_vus = ?, max_duration_sec = ?, max_concurrent_runs = ?, max_runs_per_day = ?
+SET max_vus = ?, max_duration_sec = ?, max_concurrent_runs = ?, max_runs_per_day = ?, max_flow_runs_per_day = ?
 WHERE workspace_id = ?
 `
 
@@ -313,6 +315,7 @@ type UpdateQuotaParams struct {
 	MaxDurationSec    uint32
 	MaxConcurrentRuns uint8
 	MaxRunsPerDay     uint32
+	MaxFlowRunsPerDay uint32
 	WorkspaceID       uint64
 }
 
@@ -322,6 +325,7 @@ func (q *Queries) UpdateQuota(ctx context.Context, arg UpdateQuotaParams) (int64
 		arg.MaxDurationSec,
 		arg.MaxConcurrentRuns,
 		arg.MaxRunsPerDay,
+		arg.MaxFlowRunsPerDay,
 		arg.WorkspaceID,
 	)
 	if err != nil {

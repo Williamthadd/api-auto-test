@@ -127,6 +127,7 @@ func TestAllowlistAndAdminIntegration(t *testing.T) {
 	api.do("alice", http.MethodPut, quotaPath, newQuota).expect(http.StatusForbidden)
 	api.do("admin-ops", http.MethodPut, quotaPath, domain.Quota{MaxVUs: 0, MaxDurationSec: 1, MaxConcurrentRuns: 1, MaxRunsPerDay: 1}).expect(http.StatusBadRequest)
 	api.do("admin-ops", http.MethodPut, quotaPath, newQuota).expect(http.StatusOK)
+	newQuota.MaxFlowRunsPerDay = 500 // left out of the update, so the default stays
 	if got := get[domain.Quota](api, "alice", ws+"/quota"); got != newQuota {
 		t.Fatalf("quota = %+v, want %+v", got, newQuota)
 	}

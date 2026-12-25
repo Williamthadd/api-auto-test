@@ -146,8 +146,8 @@ func TestMigrationsUpDownIntegration(t *testing.T) {
 
 	wantTables := []string{
 		"audit_logs", "auth_profile_secrets", "auth_profiles", "collections", "dataset_contents",
-		"datasets", "environment_variables", "environments", "load_profiles", "requests", "run_logs",
-		"run_metrics", "run_summaries", "runs", "schema_migrations", "secrets", "target_allowlist",
+		"datasets", "environment_variables", "environments", "flows", "load_profiles", "requests",
+		"run_flows", "run_logs", "run_metrics", "run_steps", "run_summaries", "runs", "schema_migrations", "secrets", "target_allowlist",
 		"users", "workspace_members", "workspace_quotas", "workspaces",
 	}
 

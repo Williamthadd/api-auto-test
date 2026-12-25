@@ -279,7 +279,8 @@ func (s *Service) getQuota(ctx context.Context, wsID uint64) (domain.Quota, erro
 	if err != nil {
 		return domain.Quota{}, lookup(err, "workspace")
 	}
-	return domain.Quota{MaxVUs: q.MaxVus, MaxDurationSec: q.MaxDurationSec, MaxConcurrentRuns: q.MaxConcurrentRuns, MaxRunsPerDay: q.MaxRunsPerDay}, nil
+	return domain.Quota{MaxVUs: q.MaxVus, MaxDurationSec: q.MaxDurationSec, MaxConcurrentRuns: q.MaxConcurrentRuns,
+		MaxRunsPerDay: q.MaxRunsPerDay, MaxFlowRunsPerDay: q.MaxFlowRunsPerDay}, nil
 }
 
 // AdminUpdateQuota changes a workspace's quotas. Admins need not be members.
@@ -294,11 +295,14 @@ func (s *Service) AdminUpdateQuota(ctx context.Context, admin domain.User, works
 	if err != nil {
 		return domain.Quota{}, err
 	}
+	if quota.MaxFlowRunsPerDay == 0 {
+		quota.MaxFlowRunsPerDay = before.MaxFlowRunsPerDay
+	}
 	a := domain.Actor{UserID: admin.ID, WorkspaceID: workspaceID, IsAdmin: true, IP: ip}
 	err = s.store.Tx(ctx, func(q *repository.Queries) error {
 		if _, err := q.UpdateQuota(ctx, repository.UpdateQuotaParams{
 			MaxVus: quota.MaxVUs, MaxDurationSec: quota.MaxDurationSec, MaxConcurrentRuns: quota.MaxConcurrentRuns,
-			MaxRunsPerDay: quota.MaxRunsPerDay, WorkspaceID: workspaceID,
+			MaxRunsPerDay: quota.MaxRunsPerDay, MaxFlowRunsPerDay: quota.MaxFlowRunsPerDay, WorkspaceID: workspaceID,
 		}); err != nil {
 			return fmt.Errorf("update quota: %w", err)
 		}

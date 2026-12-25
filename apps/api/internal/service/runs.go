@@ -281,6 +281,16 @@ func checkQuota(ctx context.Context, q *repository.Queries, wsID uint64, load do
 	if d := load.Spec.TotalDurationSec(); d > int(quota.MaxDurationSec) {
 		return domain.QuotaExceeded("maxDurationSec", int64(quota.MaxDurationSec), int64(d))
 	}
+	return checkRunCounts(ctx, q, wsID, quota, domain.RunKindLoad, now)
+}
+
+// checkRunCounts enforces the concurrency limit, which load tests and flows
+// share, and the daily limit of kind.
+func checkRunCounts(ctx context.Context, q *repository.Queries, wsID uint64, quota repository.WorkspaceQuota, kind domain.RunKind, now time.Time) error {
+	limit, allowed := "maxRunsPerDay", int64(quota.MaxRunsPerDay)
+	if kind == domain.RunKindFlow {
+		limit, allowed = "maxFlowRunsPerDay", int64(quota.MaxFlowRunsPerDay)
+	}
 	active, err := q.CountActiveRuns(ctx, wsID)
 	if err != nil {
 		return fmt.Errorf("count active runs: %w", err)
@@ -289,12 +299,12 @@ func checkQuota(ctx context.Context, q *repository.Queries, wsID uint64, load do
 		return domain.QuotaExceeded("maxConcurrentRuns", int64(quota.MaxConcurrentRuns), active+1)
 	}
 	midnight := now.UTC().Truncate(24 * time.Hour)
-	today, err := q.CountRunsSince(ctx, repository.CountRunsSinceParams{WorkspaceID: wsID, QueuedAt: midnight})
+	today, err := q.CountRunsSince(ctx, repository.CountRunsSinceParams{WorkspaceID: wsID, Kind: repository.RunsKind(kind), QueuedAt: midnight})
 	if err != nil {
 		return fmt.Errorf("count runs today: %w", err)
 	}
-	if today >= int64(quota.MaxRunsPerDay) {
-		return domain.QuotaExceeded("maxRunsPerDay", int64(quota.MaxRunsPerDay), today+1)
+	if today >= allowed {
+		return domain.QuotaExceeded(limit, allowed, today+1)
 	}
 	return nil
 }
@@ -302,7 +312,7 @@ func checkQuota(ctx context.Context, q *repository.Queries, wsID uint64, load do
 func newPublicID() string { return ulid.Make().String() }
 
 func (s *Service) insertRun(ctx context.Context, q *repository.Queries, a domain.Actor, kind domain.RunKind, id string,
-	req domain.RunRequestSnapshot, load domain.RunLoadSnapshot, envID *uint64,
+	flowID *uint64, req domain.RunRequestSnapshot, load domain.RunLoadSnapshot, envID *uint64,
 ) error {
 	reqJSON, err := json.Marshal(req)
 	if err != nil {
@@ -314,7 +324,7 @@ func (s *Service) insertRun(ctx context.Context, q *repository.Queries, a domain
 	}
 	params := repository.CreateRunParams{
 		PublicID: id, Kind: repository.RunsKind(kind), WorkspaceID: a.WorkspaceID, CreatedBy: a.UserID,
-		RequestID: repository.NullID(req.RequestID), EnvironmentID: repository.NullID(envID),
+		RequestID: repository.NullID(req.RequestID), FlowID: repository.NullID(flowID), EnvironmentID: repository.NullID(envID),
 		LoadProfileID: repository.NullID(load.LoadProfileID), RequestSnapshot: reqJSON, LoadSnapshot: loadJSON, TargetHost: req.TargetHost,
 	}
 	if ds := req.Dataset; ds != nil {
@@ -348,7 +358,7 @@ func (s *Service) StartRun(ctx context.Context, a domain.Actor, in domain.StartR
 		if err := checkQuota(ctx, q, a.WorkspaceID, load, time.Now()); err != nil {
 			return err
 		}
-		if err := s.insertRun(ctx, q, a, domain.RunKindLoad, id, req, load, in.EnvironmentID); err != nil {
+		if err := s.insertRun(ctx, q, a, domain.RunKindLoad, id, nil, req, load, in.EnvironmentID); err != nil {
 			return err
 		}
 		return s.audit(ctx, q, a, AuditRunStart, "run", 0, map[string]any{
@@ -388,7 +398,7 @@ func (s *Service) SendRequest(ctx context.Context, a domain.Actor, requestID uin
 func (s *Service) runDebug(ctx context.Context, a domain.Actor, snap domain.RunRequestSnapshot, envID *uint64, audit func(q *repository.Queries) error) (domain.DebugResult, error) {
 	id := newPublicID()
 	err := s.store.Tx(ctx, func(q *repository.Queries) error {
-		if err := s.insertRun(ctx, q, a, domain.RunKindDebug, id, snap, domain.RunLoadSnapshot{Thresholds: []domain.Threshold{}}, envID); err != nil {
+		if err := s.insertRun(ctx, q, a, domain.RunKindDebug, id, nil, snap, domain.RunLoadSnapshot{Thresholds: []domain.Threshold{}}, envID); err != nil {
 			return err
 		}
 		if audit != nil {
@@ -419,7 +429,7 @@ func (s *Service) runDebug(ctx context.Context, a domain.Actor, snap domain.RunR
 func toRun(r repository.Run, withDetail bool) (domain.Run, error) {
 	out := domain.Run{
 		ID: r.PublicID, Kind: domain.RunKind(r.Kind), Status: domain.RunStatus(r.Status),
-		RequestID: repository.IDPtr(r.RequestID), EnvironmentID: repository.IDPtr(r.EnvironmentID),
+		RequestID: repository.IDPtr(r.RequestID), FlowID: repository.IDPtr(r.FlowID), EnvironmentID: repository.IDPtr(r.EnvironmentID),
 		LoadProfileID: repository.IDPtr(r.LoadProfileID), TargetHost: r.TargetHost, Error: r.ErrorMessage.String,
 		CreatedBy: r.CreatedBy, QueuedAt: r.QueuedAt, AbortRequested: r.AbortRequestedAt.Valid, LogLinesDropped: r.LogLinesDropped,
 	}
@@ -441,7 +451,7 @@ func toRun(r repository.Run, withDetail bool) (domain.Run, error) {
 	}
 	out.RequestName = req.Request.Name
 	// The load snapshot is small and non-secret; lists show its name and kind.
-	if len(r.LoadSnapshot) > 0 && string(r.LoadSnapshot) != "null" {
+	if out.Kind != domain.RunKindFlow && len(r.LoadSnapshot) > 0 && string(r.LoadSnapshot) != "null" {
 		var load domain.RunLoadSnapshot
 		if err := json.Unmarshal(r.LoadSnapshot, &load); err != nil {
 			return domain.Run{}, fmt.Errorf("decode load snapshot of %s: %w", r.PublicID, err)
@@ -472,7 +482,11 @@ func (s *Service) GetRun(ctx context.Context, a domain.Actor, publicID string) (
 	case !repository.IsNotFound(err):
 		return domain.Run{}, fmt.Errorf("load summary: %w", err)
 	}
-	return run, nil
+	runs := []domain.Run{run}
+	if err := s.attachStepCounts(ctx, runs, []uint64{row.ID}); err != nil {
+		return domain.Run{}, err
+	}
+	return runs[0], nil
 }
 
 // RunFilter narrows ListRuns and ListRunsPage.
@@ -480,6 +494,7 @@ type RunFilter struct {
 	Kind      domain.RunKind
 	Status    domain.RunStatus
 	RequestID *uint64
+	FlowID    *uint64
 	Before    uint64 // internal id cursor (exclusive); 0 = newest
 	Limit     int
 }
@@ -498,8 +513,8 @@ func runFilterParams(f *RunFilter) (repository.NullRunsStatus, error) {
 	if f.Kind == "" {
 		f.Kind = domain.RunKindLoad
 	}
-	if f.Kind != domain.RunKindLoad && f.Kind != domain.RunKindDebug {
-		return repository.NullRunsStatus{}, domain.Invalid("kind", "must be load or debug")
+	if f.Kind != domain.RunKindLoad && f.Kind != domain.RunKindDebug && f.Kind != domain.RunKindFlow {
+		return repository.NullRunsStatus{}, domain.Invalid("kind", "must be load, debug or flow")
 	}
 	if f.Limit <= 0 || f.Limit > MaxRunsPage {
 		f.Limit = 50
@@ -525,7 +540,7 @@ func (s *Service) ListRuns(ctx context.Context, a domain.Actor, f RunFilter) ([]
 		f.Before = ^uint64(0)
 	}
 	rows, err := s.store.ListRuns(ctx, repository.ListRunsParams{WorkspaceID: a.WorkspaceID, Kind: repository.RunsKind(f.Kind),
-		Status: status, RequestID: repository.NullID(f.RequestID), BeforeID: f.Before, Limit: int32(f.Limit)}) //nolint:gosec // bounded above
+		Status: status, RequestID: repository.NullID(f.RequestID), FlowID: repository.NullID(f.FlowID), BeforeID: f.Before, Limit: int32(f.Limit)}) //nolint:gosec // bounded above
 	if err != nil {
 		return nil, 0, fmt.Errorf("list runs: %w", err)
 	}
@@ -550,13 +565,13 @@ func (s *Service) ListRunsPage(ctx context.Context, a domain.Actor, f RunFilter,
 	if page < 1 || page > MaxRunPageNumber {
 		return nil, 0, domain.Invalid("page", "must be between 1 and %d", MaxRunPageNumber)
 	}
-	kind, reqID := repository.RunsKind(f.Kind), repository.NullID(f.RequestID)
-	total, err := s.store.CountRuns(ctx, repository.CountRunsParams{WorkspaceID: a.WorkspaceID, Kind: kind, Status: status, RequestID: reqID})
+	kind, reqID, flowID := repository.RunsKind(f.Kind), repository.NullID(f.RequestID), repository.NullID(f.FlowID)
+	total, err := s.store.CountRuns(ctx, repository.CountRunsParams{WorkspaceID: a.WorkspaceID, Kind: kind, Status: status, RequestID: reqID, FlowID: flowID})
 	if err != nil {
 		return nil, 0, fmt.Errorf("count runs: %w", err)
 	}
 	rows, err := s.store.ListRunsPage(ctx, repository.ListRunsPageParams{WorkspaceID: a.WorkspaceID, Kind: kind, Status: status,
-		RequestID: reqID, Limit: int32(f.Limit), Offset: int32((page - 1) * f.Limit)}) //nolint:gosec // both bounded above
+		RequestID: reqID, FlowID: flowID, Limit: int32(f.Limit), Offset: int32((page - 1) * f.Limit)}) //nolint:gosec // both bounded above
 	if err != nil {
 		return nil, 0, fmt.Errorf("list runs: %w", err)
 	}
@@ -592,10 +607,13 @@ func (s *Service) withSummaries(ctx context.Context, rows []repository.Run) ([]d
 			out[i].Summary = &sum
 		}
 	}
+	if err := s.attachStepCounts(ctx, out, ids); err != nil {
+		return nil, err
+	}
 	return out, nil
 }
 
-// DeleteRuns removes finished runs with their summaries, metrics and logs (editor). It deletes
+// DeleteRuns removes finished runs with their summaries, metrics, logs and steps (editor). It deletes
 // all of them or none: an unknown id is not found, and a run that is still queued or running is
 // a conflict (abort it first).
 func (s *Service) DeleteRuns(ctx context.Context, a domain.Actor, publicIDs []string) (int, error) {

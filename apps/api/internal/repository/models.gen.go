@@ -608,6 +608,73 @@ func AllRunLogsSourceValues() []RunLogsSource {
 	}
 }
 
+type RunStepsStatus string
+
+const (
+	RunStepsStatusPending RunStepsStatus = "pending"
+	RunStepsStatusRunning RunStepsStatus = "running"
+	RunStepsStatusPassed  RunStepsStatus = "passed"
+	RunStepsStatusFailed  RunStepsStatus = "failed"
+	RunStepsStatusSkipped RunStepsStatus = "skipped"
+)
+
+func (e *RunStepsStatus) Scan(src interface{}) error {
+	switch s := src.(type) {
+	case []byte:
+		*e = RunStepsStatus(s)
+	case string:
+		*e = RunStepsStatus(s)
+	default:
+		return fmt.Errorf("unsupported scan type for RunStepsStatus: %T", src)
+	}
+	return nil
+}
+
+type NullRunStepsStatus struct {
+	RunStepsStatus RunStepsStatus
+	Valid          bool // Valid is true if RunStepsStatus is not NULL
+}
+
+// Scan implements the Scanner interface.
+func (ns *NullRunStepsStatus) Scan(value interface{}) error {
+	if value == nil {
+		ns.RunStepsStatus, ns.Valid = "", false
+		return nil
+	}
+	ns.Valid = true
+	return ns.RunStepsStatus.Scan(value)
+}
+
+// Value implements the driver Valuer interface.
+func (ns NullRunStepsStatus) Value() (driver.Value, error) {
+	if !ns.Valid {
+		return nil, nil
+	}
+	return string(ns.RunStepsStatus), nil
+}
+
+func (e RunStepsStatus) Valid() bool {
+	switch e {
+	case RunStepsStatusPending,
+		RunStepsStatusRunning,
+		RunStepsStatusPassed,
+		RunStepsStatusFailed,
+		RunStepsStatusSkipped:
+		return true
+	}
+	return false
+}
+
+func AllRunStepsStatusValues() []RunStepsStatus {
+	return []RunStepsStatus{
+		RunStepsStatusPending,
+		RunStepsStatusRunning,
+		RunStepsStatusPassed,
+		RunStepsStatusFailed,
+		RunStepsStatusSkipped,
+	}
+}
+
 type RunsDatasetStrategy string
 
 const (
@@ -677,6 +744,7 @@ type RunsKind string
 const (
 	RunsKindLoad  RunsKind = "load"
 	RunsKindDebug RunsKind = "debug"
+	RunsKindFlow  RunsKind = "flow"
 )
 
 func (e *RunsKind) Scan(src interface{}) error {
@@ -717,7 +785,8 @@ func (ns NullRunsKind) Value() (driver.Value, error) {
 func (e RunsKind) Valid() bool {
 	switch e {
 	case RunsKindLoad,
-		RunsKindDebug:
+		RunsKindDebug,
+		RunsKindFlow:
 		return true
 	}
 	return false
@@ -727,6 +796,7 @@ func AllRunsKindValues() []RunsKind {
 	return []RunsKind{
 		RunsKindLoad,
 		RunsKindDebug,
+		RunsKindFlow,
 	}
 }
 
@@ -999,6 +1069,15 @@ type EnvironmentVariable struct {
 	SecretID      sql.NullInt64
 }
 
+type Flow struct {
+	ID          uint64
+	WorkspaceID uint64
+	Name        string
+	Definition  json.RawMessage
+	CreatedAt   time.Time
+	UpdatedAt   time.Time
+}
+
 type LoadProfile struct {
 	ID          uint64
 	WorkspaceID uint64
@@ -1055,12 +1134,18 @@ type Run struct {
 	QueuedAt         time.Time
 	StartedAt        sql.NullTime
 	FinishedAt       sql.NullTime
-	Kind             RunsKind
 	DatasetID        sql.NullInt64
 	DatasetStrategy  NullRunsDatasetStrategy
 	LogLinesDropped  uint32
 	HeartbeatAt      sql.NullTime
 	AbortRequestedAt sql.NullTime
+	Kind             RunsKind
+	FlowID           sql.NullInt64
+}
+
+type RunFlow struct {
+	RunID    uint64
+	Snapshot json.RawMessage
 }
 
 type RunLog struct {
@@ -1091,6 +1176,20 @@ type RunMetric struct {
 	DataRecv     uint64
 	StatusCodes  dbtypes.NullJSON
 	Extra        dbtypes.NullJSON
+}
+
+type RunStep struct {
+	RunID        uint64
+	Seq          uint32
+	NodeID       string
+	Name         string
+	Method       string
+	Status       RunStepsStatus
+	HttpStatus   sql.NullInt16
+	Attempts     uint32
+	DurationMs   uint32
+	ErrorMessage sql.NullString
+	Detail       dbtypes.NullJSON
 }
 
 type RunSummary struct {
@@ -1165,4 +1264,5 @@ type WorkspaceQuota struct {
 	MaxDurationSec    uint32
 	MaxConcurrentRuns uint8
 	MaxRunsPerDay     uint32
+	MaxFlowRunsPerDay uint32
 }

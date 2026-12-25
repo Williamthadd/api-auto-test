@@ -76,16 +76,20 @@ Base path: `/api/v1`. Every resource lives under a workspace:
 | `GET /workspaces/{w}/datasets/{id}/preview?limit=` | viewer | first rows (already listed in phase 1) |
 | `POST /workspaces/{w}/requests/{id}/send` | editor | debug Send (synchronous): `{environmentId?, request?}`, where `request` is unsaved editor state; returns a `DebugResult` |
 | `POST /workspaces/{w}/runs` | editor | start a load test (REST, GraphQL and WebSocket requests): `{requestId, environmentId?, loadProfileId \| load}`; returns `202` and the run |
-| `GET /workspaces/{w}/runs?kind=load\|debug&status=&requestId=&limit=&before=` | viewer | newest first; `nextBefore` cursor. Items include `summary` (once finished) and the `load` name/spec, but not the request snapshot |
+| `GET/POST /workspaces/{w}/flows` · `GET/PUT/DELETE …/{id}` | viewer/editor | automation flows (below). Items include `lastRun`. DELETE keeps the flow's past runs |
+| `POST /workspaces/{w}/flows/{id}/run` | editor | run the saved flow: `{environmentId?}`; returns `202` and the run (`kind: flow`) |
+| `GET /workspaces/{w}/runs?kind=load\|debug\|flow&status=&requestId=&flowId=&limit=&before=` | viewer | newest first; `nextBefore` cursor. Items include `summary` (once finished) and the `load` name/spec, but not the request snapshot |
 | `GET /workspaces/{w}/runs?…&page=N&limit=` | viewer | the same list by page number (1-based, `limit` 1–100, default 50): `{items, total, page, pageSize}` |
 | `GET /workspaces/{w}/runs/{runId}` | viewer | snapshots, status, exit code, and the summary once finished |
 | `GET /workspaces/{w}/runs/{runId}/metrics` | viewer | per-second samples |
 | `GET /workspaces/{w}/runs/{runId}/logs?after=&limit=` | viewer | captured logs (masked, bounded) |
+| `GET /workspaces/{w}/runs/{runId}/steps` | viewer | flow runs: every step in order, without requests and responses |
+| `GET /workspaces/{w}/runs/{runId}/steps/{nodeId}` | viewer | one step with its request, response, checks and received values (masked, bounded) |
 | `POST /workspaces/{w}/runs/{runId}/abort` | editor | `202`; `409` once the run has finished |
-| `DELETE /workspaces/{w}/runs/{runId}` | editor | `204`; deletes a finished run with its summary, metrics and logs; `409` while it is queued or running (abort it first) |
+| `DELETE /workspaces/{w}/runs/{runId}` | editor | `204`; deletes a finished run with its summary, metrics, logs and steps; `409` while it is queued or running (abort it first) |
 | `POST /workspaces/{w}/runs/delete` | editor | `{ids: [...]}` (1–100) → `{deleted: n}`; all or nothing: an unknown id is `404`, an active run `409` |
 | `GET /workspaces/{w}/runs/{runId}/stream` | viewer | WebSocket of `RunEvent` JSON messages (below) |
-| `PUT /admin/workspaces/{w}/quota` | admin | `{maxVus, maxDurationSec, maxConcurrentRuns, maxRunsPerDay}` |
+| `PUT /admin/workspaces/{w}/quota` | admin | `{maxVus, maxDurationSec, maxConcurrentRuns, maxRunsPerDay, maxFlowRunsPerDay?}`; leaving out `maxFlowRunsPerDay` keeps its value |
 | `POST /admin/workspaces/{w}/allowlist/{id}/verify` | admin | manual verification |
 
 ## Request definition (`RequestSpec`)
@@ -166,10 +170,65 @@ the chosen executor are dropped on save.
 `{"metric": "http_req_duration", "stat": "p(95)", "op": "<", "value": 500}` becomes the k6
 expression `p(95)<500`.
 
+## Automation flows
+
+A flow runs saved requests one after another and can pass values from one response into a later
+request. REST and GraphQL requests are supported.
+
+```jsonc
+{
+  "name": "Case smoke test",
+  "nodes": [   // boxes, at most 50; the same request may be used by several
+    {"id": "n1", "requestId": 12, "x": 0, "y": 0},
+    {"id": "n2", "requestId": 15, "x": 320, "y": 0,
+     "disabled": false,        // left out of runs
+     "onFailure": "stop",      // or "continue": what happens to the later steps when this one fails
+     "delayMs": 0,             // wait before the step (at most 300000)
+     "retries": 0,             // extra attempts while it fails (at most 10)
+     "retryDelayMs": 1000}
+  ],
+  "edges": [   // lines, at most 200: target runs after source
+    {"id": "e1", "source": "n1", "target": "n2",
+     "mappings": [{"from": "body", "path": "$.data[0].id", "to": "query", "name": "caseId"}]}
+  ]
+}
+```
+
+- **Order.** A box runs after every box with a line into it, one at a time. When several could run
+  next, the upper one goes first, then the left one. Lines that form a loop are refused.
+- **`mappings`** pass values along a line. An empty list only sets the order.
+
+  | `from` | `path` |
+  | --- | --- |
+  | `body` | JSONPath into the JSON response, for example `$.data[0].id` |
+  | `header` · `cookie` | the response header's or cookie's name |
+  | `status` | unused; the value is the status code |
+
+  | `to` | `name` |
+  | --- | --- |
+  | `query` · `header` | the parameter or header to set; it replaces one with the same name |
+  | `body` | a field of a JSON or form body, or a GraphQL variable: `userId`, `user.id` or `$.items[0].id` |
+  | `variable` | usable as `{{name}}` in the target and every later step, including the URL path |
+
+  JSON types are kept when a value goes into a JSON body. Received values are inserted as they are:
+  `{{templates}}` inside a response are not resolved.
+- **A step passes** when all its checks pass (without checks: a 2xx status). A value that is missing
+  from the response, or a `{{variable}}` without a value, fails the step before anything is sent.
+- **Saving** checks that every request belongs to the workspace. Boxes whose request was deleted later
+  can still be saved, but not run.
+- **Running** makes the same checks as other runs for every step (target guard, allowlist, script).
+  Flow runs share `maxConcurrentRuns` with load tests, have their own daily limit
+  (`maxFlowRunsPerDay`), and may take at most `maxDurationSec` in total.
+
+**Steps** are `{seq, nodeId, name, method, status, httpStatus, attempts, durationMs, error}`. A step's
+`status` is `pending`, `running`, `passed`, `failed` or `skipped`. The detail adds `request`, `response`,
+`checks` and `auth` as in `DebugResult` below, plus `inputs`: the values the step received. A flow
+run's `steps` field counts them: `{total, passed, failed, skipped}`.
+
 ## Runs
 
 A run's `id` is a ULID. Statuses: `queued`, `running`, `passed` (k6 exit 0), `failed` (thresholds
-crossed, exit 99), `aborted`, `error`. Every start checks, in order:
+crossed, exit 99, or a flow step failed), `aborted`, `error`. Every start checks, in order:
 
 1. Validation. Only REST requests can run in this phase. All auth types are supported (see below).
 2. The target guard: the host is resolved, and private or metadata addresses are blocked unless
@@ -210,6 +269,8 @@ the first bytes (PDF, PNG, JPEG, GIF, WebP, gzip, and the Office formats).
   message (which includes the summary).
 - `{"type": "metrics", "samples": [MetricSample, …]}`: the stored history on connect, then each
   new second.
+- `{"type": "steps", "steps": [step, …]}`: flow runs only. All steps on connect and at the end, and a
+  step's new state whenever it changes.
 
 `MetricSample` is
 `{t, vus, requests, failed, rps, avgMs, p95Ms, errorRate, checksPassed, checksFailed, dataSent, dataReceived, statusCodes}`.

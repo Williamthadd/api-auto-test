@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strconv"
 	"time"
+	"unicode/utf8"
 
 	"github.com/williamthadd/api-auto-test/apps/api/internal/domain"
 	"github.com/williamthadd/api-auto-test/apps/api/internal/repository"
@@ -28,6 +29,10 @@ type RunJob struct {
 	Load        domain.RunLoadSnapshot
 	EnvSecrets  map[string]string
 	AuthSecrets map[string]string
+	// Flow and FlowAuthSecrets (by auth profile id) are set for flow runs, whose
+	// Request only carries the environment and allowed hosts shared by all steps.
+	Flow            *domain.FlowRunSnapshot
+	FlowAuthSecrets map[uint64]map[string]string
 	// DatasetRows is dataset.json (an array of row objects) when the run uses a dataset.
 	DatasetRows []byte
 	// DatasetSecrets are the values of credential-like dataset columns, to be masked in output.
@@ -76,16 +81,12 @@ func (s *Service) ClaimRun(ctx context.Context, publicID, workerID string) (*Run
 		}
 		job.EnvSecrets = pick(vals, e.SecretKeys)
 	}
-	if a := job.Request.Auth; a != nil && len(a.SecretKeys) > 0 {
-		vals, err := s.AuthProfileSecretValues(ctx, row.WorkspaceID, a.ProfileID)
-		if err != nil {
-			return job, fmt.Errorf("auth profile %q is no longer available: %w", a.Name, err)
-		}
-		job.AuthSecrets = pick(vals, a.SecretKeys)
-		for _, k := range a.SecretKeys {
-			if _, ok := job.AuthSecrets[k]; !ok {
-				return job, fmt.Errorf("auth profile %q lost its secret %q", a.Name, k)
-			}
+	if job.AuthSecrets, err = s.runAuthSecrets(ctx, row.WorkspaceID, job.Request.Auth); err != nil {
+		return job, err
+	}
+	if job.Kind == domain.RunKindFlow {
+		if err := s.loadRunFlow(ctx, job); err != nil {
+			return job, err
 		}
 	}
 	if ds := job.Request.Dataset; ds != nil {
@@ -94,6 +95,86 @@ func (s *Service) ClaimRun(ctx context.Context, publicID, workerID string) (*Run
 		}
 	}
 	return job, nil
+}
+
+// runAuthSecrets decrypts the secrets of a snapshotted auth profile.
+func (s *Service) runAuthSecrets(ctx context.Context, wsID uint64, a *domain.AuthSnapshot) (map[string]string, error) {
+	if a == nil || len(a.SecretKeys) == 0 {
+		return nil, nil
+	}
+	vals, err := s.AuthProfileSecretValues(ctx, wsID, a.ProfileID)
+	if err != nil {
+		return nil, fmt.Errorf("auth profile %q is no longer available: %w", a.Name, err)
+	}
+	out := pick(vals, a.SecretKeys)
+	for _, k := range a.SecretKeys {
+		if _, ok := out[k]; !ok {
+			return nil, fmt.Errorf("auth profile %q lost its secret %q", a.Name, k)
+		}
+	}
+	return out, nil
+}
+
+// loadRunFlow loads the steps of a flow run and the secrets of every auth
+// profile they use.
+func (s *Service) loadRunFlow(ctx context.Context, job *RunJob) error {
+	raw, err := s.store.GetRunFlow(ctx, job.RunID)
+	if err != nil {
+		return fmt.Errorf("load flow snapshot: %w", err)
+	}
+	job.Flow, job.FlowAuthSecrets = &domain.FlowRunSnapshot{}, map[uint64]map[string]string{}
+	if err := json.Unmarshal(raw, job.Flow); err != nil {
+		return fmt.Errorf("decode flow snapshot: %w", err)
+	}
+	for _, st := range job.Flow.Steps {
+		if st.Auth == nil || job.FlowAuthSecrets[st.Auth.ProfileID] != nil {
+			continue
+		}
+		secrets, err := s.runAuthSecrets(ctx, job.WorkspaceID, st.Auth)
+		if err != nil {
+			return err
+		}
+		if secrets == nil {
+			secrets = map[string]string{}
+		}
+		job.FlowAuthSecrets[st.Auth.ProfileID] = secrets
+	}
+	return nil
+}
+
+// RecordStep stores the state of one step of a flow run (already masked and
+// size-limited by the worker). detail is nil while the step is running.
+func (s *Service) RecordStep(ctx context.Context, runID uint64, step domain.RunStep, detail *domain.StepDetail) error {
+	params := repository.UpdateRunStepParams{
+		Status: repository.RunStepsStatus(step.Status), Attempts: step.Attempts, DurationMs: step.DurationMs,
+		ErrorMessage: nullString(cutText(step.Error, 1024)), RunID: runID, Seq: step.Seq,
+	}
+	if c := step.HTTPStatus; c != nil && *c > 0 && *c < 1000 {
+		params.HttpStatus = sql.NullInt16{Int16: int16(*c), Valid: true} //nolint:gosec // bounded
+	}
+	if detail != nil {
+		b, err := json.Marshal(detail)
+		if err != nil {
+			return fmt.Errorf("encode step detail: %w", err)
+		}
+		params.Detail = b
+	}
+	if err := s.store.UpdateRunStep(ctx, params); err != nil {
+		return fmt.Errorf("store step: %w", err)
+	}
+	return nil
+}
+
+// cutText shortens s to at most limit bytes without splitting a character.
+func cutText(s string, limit int) string {
+	if len(s) <= limit {
+		return s
+	}
+	end := limit - len("...")
+	for end > 0 && !utf8.RuneStart(s[end]) {
+		end--
+	}
+	return s[:end] + "..."
 }
 
 // loadDataset decrypts the run's dataset and prepares what the engine and the
@@ -268,12 +349,8 @@ func (s *Service) FinishRun(ctx context.Context, job *RunJob, out RunOutcome) (d
 		if out.ExitCode != nil {
 			code = sql.NullInt16{Int16: int16(min(max(*out.ExitCode, -32768), 32767)), Valid: true} //nolint:gosec // clamped
 		}
-		msg := out.Error
-		if len(msg) > 1024 {
-			msg = msg[:1021] + "..."
-		}
 		_, err := q.FinishRun(ctx, repository.FinishRunParams{
-			Status: repository.RunsStatus(out.Status), K6ExitCode: code, ErrorMessage: nullString(msg),
+			Status: repository.RunsStatus(out.Status), K6ExitCode: code, ErrorMessage: nullString(cutText(out.Error, 1024)),
 			LogLinesDropped: out.LogLinesDropped, PublicID: job.PublicID,
 		})
 		if err != nil {
@@ -295,7 +372,11 @@ func (s *Service) FinishRun(ctx context.Context, job *RunJob, out RunOutcome) (d
 	if out.Summary != nil {
 		run.Summary = out.Summary
 	}
-	return run, nil
+	runs := []domain.Run{run}
+	if err := s.attachStepCounts(ctx, runs, []uint64{row.ID}); err != nil {
+		return domain.Run{}, err
+	}
+	return runs[0], nil
 }
 
 // QueuedRun identifies a run waiting in the queue.

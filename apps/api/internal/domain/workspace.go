@@ -81,6 +81,9 @@ type Quota struct {
 	MaxDurationSec    uint32 `json:"maxDurationSec"`
 	MaxConcurrentRuns uint8  `json:"maxConcurrentRuns"`
 	MaxRunsPerDay     uint32 `json:"maxRunsPerDay"`
+	// MaxFlowRunsPerDay limits automation flow runs, which are not counted in
+	// MaxRunsPerDay. Zero in an update keeps the current value.
+	MaxFlowRunsPerDay uint32 `json:"maxFlowRunsPerDay"`
 }
 
 // Validate checks quota bounds.
@@ -90,6 +93,7 @@ func (q Quota) Validate() error {
 	v.Check(q.MaxDurationSec >= 1 && q.MaxDurationSec <= MaxLoadDurationSec, "maxDurationSec", "must be between 1 and 604800 (7 days)")
 	v.Check(q.MaxConcurrentRuns >= 1 && q.MaxConcurrentRuns <= 50, "maxConcurrentRuns", "must be between 1 and 50")
 	v.Check(q.MaxRunsPerDay >= 1 && q.MaxRunsPerDay <= 100_000, "maxRunsPerDay", "must be between 1 and 100000")
+	v.Check(q.MaxFlowRunsPerDay <= 100_000, "maxFlowRunsPerDay", "must be between 1 and 100000")
 	return v.Err()
 }
 

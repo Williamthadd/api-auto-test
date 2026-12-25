@@ -114,6 +114,13 @@ func (h *api) listRuns(c *gin.Context) (int, any, error) {
 		}
 		f.RequestID = &n
 	}
+	if raw := c.Query("flowId"); raw != "" {
+		n, err := strconv.ParseUint(raw, 10, 64)
+		if err != nil {
+			return 0, nil, badRequest("flowId must be a number")
+		}
+		f.FlowID = &n
+	}
 	if raw := c.Query("page"); raw != "" {
 		n, err := strconv.Atoi(raw)
 		if err != nil {
@@ -239,7 +246,8 @@ func originHosts(origins []string) []string {
 }
 
 // streamRun upgrades to a WebSocket and streams a run: the current status,
-// the stored per-second history, then live events until the run finishes.
+// the stored history (per-second metrics, or the steps of a flow run), then
+// live events until the run finishes.
 // Messages are JSON RunEvents.
 func (h *api) streamRun(c *gin.Context) {
 	id, err := runParam(c)
@@ -298,6 +306,14 @@ func (h *api) streamRun(c *gin.Context) {
 	if err == nil && len(history) > 0 && !send(domain.RunEvent{Type: "metrics", Samples: history}) {
 		return
 	}
+	// Step events carry a step's whole current state, so one that arrives twice
+	// (in this list and live) does no harm.
+	if run.Kind == domain.RunKindFlow {
+		steps, err := h.svc.RunSteps(ctx, a, id)
+		if err == nil && !send(domain.RunEvent{Type: "steps", Steps: steps}) {
+			return
+		}
+	}
 	var lastT int64 = -1
 	if n := len(history); n > 0 {
 		lastT = int64(history[n-1].T)
@@ -343,6 +359,9 @@ func (h *api) streamRun(c *gin.Context) {
 			if ev.Type == "status" && ev.Run != nil && ev.Run.Status.Terminal() {
 				// Send the final detail (with summary) and close.
 				if final, err := h.svc.GetRun(ctx, a, id); err == nil {
+					if steps, err := h.svc.RunSteps(ctx, a, id); err == nil && final.Kind == domain.RunKindFlow {
+						send(domain.RunEvent{Type: "steps", Steps: steps})
+					}
 					send(domain.RunEvent{Type: "status", Run: &final})
 				}
 				_ = conn.Close(websocket.StatusNormalClosure, "run finished")

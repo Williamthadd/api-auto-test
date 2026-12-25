@@ -1,0 +1,58 @@
+[
+  {
+    "name": "a chain drawn from right to left follows its lines",
+    "nodes": [{ "id": "c", "x": 0, "y": 0 }, { "id": "b", "x": 300, "y": 0 }, { "id": "a", "x": 600, "y": 0 }],
+    "edges": [["a", "b"], ["b", "c"]],
+    "order": ["a", "b", "c"]
+  },
+  {
+    "name": "the upper branch runs to its end before the lower one",
+    "nodes": [
+      { "id": "start", "x": 0, "y": 100 },
+      { "id": "low", "x": 300, "y": 240 },
+      { "id": "top", "x": 300, "y": 0 },
+      { "id": "topNext", "x": 600, "y": 0 }
+    ],
+    "edges": [["start", "low"], ["start", "top"], ["top", "topNext"]],
+    "order": ["start", "top", "topNext", "low"]
+  },
+  {
+    "name": "a box with two lines into it waits for both",
+    "nodes": [
+      { "id": "end", "x": 600, "y": 0 },
+      { "id": "a", "x": 0, "y": 0 },
+      { "id": "b", "x": 0, "y": 400 }
+    ],
+    "edges": [["a", "end"], ["b", "end"]],
+    "order": ["a", "b", "end"]
+  },
+  {
+    "name": "boxes side by side run from left to right even when not quite level",
+    "nodes": [
+      { "id": "right", "x": 600, "y": 2 },
+      { "id": "left", "x": 0, "y": 30 },
+      { "id": "middle", "x": 300, "y": 14 }
+    ],
+    "edges": [],
+    "order": ["left", "middle", "right"]
+  },
+  {
+    "name": "boxes above the origin come before the ones below it",
+    "nodes": [{ "id": "zero", "x": 0, "y": 0 }, { "id": "above", "x": 500, "y": -10 }],
+    "edges": [],
+    "order": ["above", "zero"]
+  },
+  {
+    "name": "boxes in the same place keep the order they were added in",
+    "nodes": [{ "id": "first", "x": 0, "y": 0 }, { "id": "second", "x": 0, "y": 0 }],
+    "edges": [],
+    "order": ["first", "second"]
+  },
+  {
+    "name": "a loop has no order",
+    "nodes": [{ "id": "a", "x": 0, "y": 0 }, { "id": "b", "x": 300, "y": 0 }, { "id": "c", "x": 600, "y": 0 }],
+    "edges": [["a", "b"], ["b", "c"], ["c", "b"]],
+    "order": null
+  },
+  { "name": "an empty canvas", "nodes": [], "edges": [], "order": [] }
+]

@@ -2,9 +2,9 @@
 -- claims and finishes them by public id (trusted, unscoped).
 
 -- name: CreateRun :exec
-INSERT INTO runs (public_id, kind, workspace_id, created_by, request_id, environment_id, load_profile_id,
+INSERT INTO runs (public_id, kind, workspace_id, created_by, request_id, flow_id, environment_id, load_profile_id,
                   dataset_id, dataset_strategy, request_snapshot, load_snapshot, target_host)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
 
 -- name: GetRun :one
 SELECT * FROM runs WHERE public_id = ? AND workspace_id = ?;
@@ -18,6 +18,7 @@ WHERE workspace_id = sqlc.arg('workspace_id')
   AND kind = sqlc.arg('kind')
   AND (sqlc.narg('status') IS NULL OR status = sqlc.narg('status'))
   AND (sqlc.narg('request_id') IS NULL OR request_id = sqlc.narg('request_id'))
+  AND (sqlc.narg('flow_id') IS NULL OR flow_id = sqlc.narg('flow_id'))
   AND id < sqlc.arg('before_id')
 ORDER BY id DESC
 LIMIT ?;
@@ -28,6 +29,7 @@ WHERE workspace_id = sqlc.arg('workspace_id')
   AND kind = sqlc.arg('kind')
   AND (sqlc.narg('status') IS NULL OR status = sqlc.narg('status'))
   AND (sqlc.narg('request_id') IS NULL OR request_id = sqlc.narg('request_id'))
+  AND (sqlc.narg('flow_id') IS NULL OR flow_id = sqlc.narg('flow_id'))
 ORDER BY id DESC
 LIMIT ? OFFSET ?;
 
@@ -36,17 +38,19 @@ SELECT COUNT(*) FROM runs
 WHERE workspace_id = sqlc.arg('workspace_id')
   AND kind = sqlc.arg('kind')
   AND (sqlc.narg('status') IS NULL OR status = sqlc.narg('status'))
-  AND (sqlc.narg('request_id') IS NULL OR request_id = sqlc.narg('request_id'));
+  AND (sqlc.narg('request_id') IS NULL OR request_id = sqlc.narg('request_id'))
+  AND (sqlc.narg('flow_id') IS NULL OR flow_id = sqlc.narg('flow_id'));
 
 -- name: DeleteFinishedRun :execrows
 -- Summaries, metrics and logs go with it (ON DELETE CASCADE). Active runs are never deleted.
 DELETE FROM runs WHERE public_id = ? AND workspace_id = ? AND status NOT IN ('queued', 'running');
 
 -- name: CountActiveRuns :one
-SELECT COUNT(*) FROM runs WHERE workspace_id = ? AND kind = 'load' AND status IN ('queued', 'running');
+-- Load tests and flows share the concurrency limit; debug sends are exempt.
+SELECT COUNT(*) FROM runs WHERE workspace_id = ? AND kind IN ('load', 'flow') AND status IN ('queued', 'running');
 
 -- name: CountRunsSince :one
-SELECT COUNT(*) FROM runs WHERE workspace_id = ? AND kind = 'load' AND queued_at >= ?;
+SELECT COUNT(*) FROM runs WHERE workspace_id = ? AND kind = ? AND queued_at >= ?;
 
 -- name: ClaimRun :execrows
 UPDATE runs SET status = 'running', runner_ref = ?, started_at = CURRENT_TIMESTAMP(3), heartbeat_at = CURRENT_TIMESTAMP(3)

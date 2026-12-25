@@ -642,3 +642,19 @@ is not redirected.
 editing it writes the query back into `queryParams` (`apps/web/src/lib/url.ts`). The stored format,
 API and engine are unchanged. Disabled rows stay in the table only. Typing `+` in the bar reads as a
 space, as servers read it in a query.
+
+**D101. Flow order comes from the drawing.** A flow is a graph, but its steps run one at a time: a box
+after all its sources, and among the boxes that could run next the upper one first, then the left one.
+Heights within 80 canvas units count as level, so boxes that are not quite aligned still run from left
+to right. The API and the web app compute the order separately, and both test it with
+`apps/api/internal/domain/testdata/flow_order.json`, so the numbers on the boxes are the real order.
+
+**D102. A flow run is a run of kind `flow`.** It reuses the queue, live stream, abort, history and
+deletion of runs. Its steps are rows in `run_steps`, inserted as `pending` when the run is created. The
+snapshot of all requests is in `run_flows`, not in `runs`, because lists and heartbeats read whole `runs`
+rows. When a run ends early, the leftover steps are shown as skipped or failed at read time; their rows
+are not rewritten.
+
+**D103. Flow runs have a daily limit of their own** (`max_flow_runs_per_day`, default 500). They send a
+handful of requests and are repeated often while a flow is being built, so counting them as load tests
+would use up that limit (50) within an hour. They do share the concurrency limit.

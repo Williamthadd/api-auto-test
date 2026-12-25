@@ -109,6 +109,13 @@ func (h *api) registerRoutes(v1 *gin.RouterGroup) {
 	ws.PUT("/load-profiles/:id", h.handle(h.updateLoadProfile))
 	ws.DELETE("/load-profiles/:id", h.handle(h.deleteLoadProfile))
 
+	ws.GET("/flows", h.handle(h.listFlows))
+	ws.POST("/flows", h.handle(h.createFlow))
+	ws.GET("/flows/:id", h.handle(h.getFlow))
+	ws.PUT("/flows/:id", h.handle(h.updateFlow))
+	ws.DELETE("/flows/:id", h.handle(h.deleteFlow))
+	ws.POST("/flows/:id/run", h.handle(h.startFlow))
+
 	ws.GET("/datasets", h.handle(h.listDatasets))
 	ws.POST("/datasets", h.handle(h.uploadDataset))
 	ws.GET("/datasets/:id", h.handle(h.getDataset))
@@ -120,6 +127,8 @@ func (h *api) registerRoutes(v1 *gin.RouterGroup) {
 	ws.GET("/runs/:runId", h.handle(h.getRun))
 	ws.GET("/runs/:runId/metrics", h.handle(h.runMetrics))
 	ws.GET("/runs/:runId/logs", h.handle(h.runLogs))
+	ws.GET("/runs/:runId/steps", h.handle(h.runSteps))
+	ws.GET("/runs/:runId/steps/:nodeId", h.handle(h.runStep))
 	ws.POST("/runs/:runId/abort", h.handle(h.abortRun))
 	ws.DELETE("/runs/:runId", h.handle(h.deleteRun))
 	ws.POST("/runs/delete", h.handle(h.deleteRuns))

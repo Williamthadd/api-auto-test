@@ -9,13 +9,14 @@ import (
 	"time"
 )
 
-// RunKind distinguishes load tests from single debug sends.
+// RunKind distinguishes load tests, single debug sends and automation flows.
 type RunKind string
 
 // Run kinds.
 const (
 	RunKindLoad  RunKind = "load"
 	RunKindDebug RunKind = "debug"
+	RunKindFlow  RunKind = "flow"
 )
 
 // RunStatus is a run's lifecycle state.
@@ -25,8 +26,8 @@ type RunStatus string
 const (
 	RunQueued  RunStatus = "queued"
 	RunRunning RunStatus = "running"
-	RunPassed  RunStatus = "passed"  // k6 exit 0
-	RunFailed  RunStatus = "failed"  // thresholds crossed (k6 exit 99)
+	RunPassed  RunStatus = "passed"  // k6 exit 0 (flows: every step passed)
+	RunFailed  RunStatus = "failed"  // thresholds crossed (k6 exit 99), or a flow step failed
 	RunAborted RunStatus = "aborted" // stopped by a user
 	RunError   RunStatus = "error"   // anything else
 )
@@ -175,12 +176,13 @@ type RunLog struct {
 	Message   string `json:"message"`
 }
 
-// Run is a load test or debug send.
+// Run is a load test, a debug send or a run of an automation flow.
 type Run struct {
 	ID              string              `json:"id"` // public ULID
 	Kind            RunKind             `json:"kind"`
 	Status          RunStatus           `json:"status"`
 	RequestID       *uint64             `json:"requestId"`
+	FlowID          *uint64             `json:"flowId"` // flow runs only; null once the flow is deleted
 	EnvironmentID   *uint64             `json:"environmentId"`
 	LoadProfileID   *uint64             `json:"loadProfileId"`
 	TargetHost      string              `json:"targetHost"`
@@ -192,10 +194,11 @@ type Run struct {
 	FinishedAt      *time.Time          `json:"finishedAt"`
 	AbortRequested  bool                `json:"abortRequested"`
 	LogLinesDropped uint32              `json:"logLinesDropped"`
-	RequestName     string              `json:"requestName"`
+	RequestName     string              `json:"requestName"` // flow runs: the flow's name
 	Request         *RunRequestSnapshot `json:"request,omitempty"`
 	Load            *RunLoadSnapshot    `json:"load,omitempty"`
 	Summary         *RunSummary         `json:"summary,omitempty"`
+	Steps           *FlowRunCounts      `json:"steps,omitempty"` // flow runs only
 }
 
 // StartRunInput starts a load test. Exactly one of LoadProfileID and Load is set.
@@ -306,9 +309,10 @@ type DebugResult struct {
 
 // RunEvent is published on a run's live stream.
 type RunEvent struct {
-	Type    string         `json:"type"` // status | metrics | log
+	Type    string         `json:"type"` // status | metrics | log | steps
 	Run     *Run           `json:"run,omitempty"`
 	Samples []MetricSample `json:"samples,omitempty"`
+	Steps   []RunStep      `json:"steps,omitempty"` // flow runs: the steps that changed
 	Logs    []RunLog       `json:"logs,omitempty"`
 }
 
