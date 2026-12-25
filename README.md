@@ -130,7 +130,7 @@ the server, and the dialog says so. WebSocket requests cannot be copied.
 
 ### Send data from a spreadsheet
 
-A POST or PUT request can take its body from an Excel (`.xlsx`) or CSV file. A script of yours, in Python
+A POST, PUT or PATCH request can take its body from an Excel (`.xlsx`) or CSV file. A script of yours, in Python
 or JavaScript, turns the rows into JSON; each item it returns is sent as one request. Open the request and
 press **From file** at the top.
 
@@ -168,8 +168,8 @@ def transform(rows, ctx):
 - **Limits:** 10 MB, 50,000 rows and 1,000 requests per file, 60 seconds for the script, and 1 MB per
   body (`MAX_STORED_BODY_BYTES`).
 
-Not possible: packages outside Python's standard library, such as pandas; the old `.xls` format and
-workbooks with a password; and PATCH.
+Not possible: packages outside Python's standard library, such as pandas; the old `.xls` format; and
+workbooks with a password.
 
 ### Request tabs
 

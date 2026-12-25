@@ -70,7 +70,7 @@ export function RequestsSection({
   spec: RequestSpec;
   environmentId: number | null;
   environment: Environment | undefined;
-  /** The user may send, and the request is a POST or PUT. */
+  /** The user may send, and the request is a POST, PUT or PATCH. */
   canSend: boolean;
 }) {
   const { items, skipped, outcomes, warnings } = generated;

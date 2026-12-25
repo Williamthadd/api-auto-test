@@ -104,7 +104,7 @@ export function FileBodyPanel({
         {!usable && (
           <Alert tone="warn" className="flex flex-wrap items-center gap-3">
             <span>
-              This request is a {spec.method}. Bodies from a file are sent with POST or PUT.
+              This request is a {spec.method}. Bodies from a file are sent with POST, PUT or PATCH.
             </span>
             {!readOnly &&
               FILE_BODY_METHODS.map((method) => (

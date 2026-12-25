@@ -428,8 +428,18 @@ describe('FileBodyPanel', () => {
     });
   });
 
-  it('only sends with POST or PUT', async () => {
+  it('sends with PATCH', async () => {
     const api = setup({ over: { method: 'PATCH' } });
+    expect(await screen.findByRole('link', { name: 'From file' })).toBeInTheDocument();
+    await uploadAndGenerate();
+    await userEvent.click(button('Send only this'));
+    await waitFor(() => {
+      expect(api.sent()[0]?.request.method).toBe('PATCH');
+    });
+  });
+
+  it('only sends with POST, PUT or PATCH', async () => {
+    const api = setup({ over: { method: 'DELETE' } });
     await uploadAndGenerate();
     expect(button('Send 3 requests')).toBeDisabled();
     await userEvent.click(button('Use PUT'));
