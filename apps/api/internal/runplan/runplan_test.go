@@ -466,3 +466,21 @@ func TestBuildLoopbackRedirect(t *testing.T) {
 		})
 	}
 }
+
+func TestBuildLiteralBody(t *testing.T) {
+	for _, literal := range []bool{false, true} {
+		in := baseInputs()
+		in.Mode, in.Request.LiteralBody = domain.RunKindDebug, literal
+		p, err := Build(in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var cfg EngineConfig
+		if err := json.Unmarshal(p.Config, &cfg); err != nil {
+			t.Fatal(err)
+		}
+		if cfg.LiteralBody != literal || strings.Contains(string(p.Config), "literalBody") != literal {
+			t.Errorf("literalBody %v: config = %s", literal, p.Config)
+		}
+	}
+}

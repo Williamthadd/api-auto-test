@@ -18,6 +18,7 @@ type requestColumns struct {
 	method                         repository.RequestsMethod
 	query, headers                 json.RawMessage
 	cookies, ws, checks, settings  dbtypes.NullJSON
+	fileScript                     dbtypes.NullJSON
 	bodyType                       repository.RequestsBodyType
 	body, gqlQuery, gqlVars, gqlOp sql.NullString
 	authMode                       repository.RequestsAuthMode
@@ -45,6 +46,9 @@ func encodeRequest(r domain.RequestSpec) (requestColumns, error) {
 	c.settings = marshal(r.Settings)
 	if r.WS != nil {
 		c.ws = marshal(r.WS)
+	}
+	if r.FileScript != nil {
+		c.fileScript = marshal(r.FileScript)
 	}
 	if err != nil {
 		return c, fmt.Errorf("encode request: %w", err)
@@ -103,6 +107,10 @@ func decodeRequest(row repository.Request) (domain.Request, error) {
 		spec.WS = &domain.WSConfig{}
 		unmarshal(row.WsConfig, spec.WS)
 	}
+	if row.FileScript.Valid() {
+		spec.FileScript = &domain.FileScript{}
+		unmarshal(row.FileScript, spec.FileScript)
+	}
 	switch spec.BodyType {
 	case domain.BodyFormURLEncoded, domain.BodyMultipart:
 		unmarshal([]byte(row.Body.String), &spec.Form)
@@ -125,7 +133,7 @@ func copyRequestParams(r repository.Request, collectionID uint64, name string, s
 		QueryParams: r.QueryParams, Headers: r.Headers, Cookies: r.Cookies, BodyType: r.BodyType, Body: r.Body,
 		GraphqlQuery: r.GraphqlQuery, GraphqlVariables: r.GraphqlVariables, GraphqlOperationName: r.GraphqlOperationName,
 		WsConfig: r.WsConfig, Checks: r.Checks, Settings: r.Settings, InsecureSkipTls: r.InsecureSkipTls,
-		AuthMode: r.AuthMode, AuthProfileID: r.AuthProfileID, HooksScript: r.HooksScript, SortOrder: sort,
+		AuthMode: r.AuthMode, AuthProfileID: r.AuthProfileID, HooksScript: r.HooksScript, FileScript: r.FileScript, SortOrder: sort,
 	}
 }
 
@@ -177,7 +185,7 @@ func (s *Service) CreateRequest(ctx context.Context, a domain.Actor, collectionI
 			QueryParams: c.query, Headers: c.headers, Cookies: c.cookies, BodyType: c.bodyType, Body: c.body,
 			GraphqlQuery: c.gqlQuery, GraphqlVariables: c.gqlVars, GraphqlOperationName: c.gqlOp,
 			WsConfig: c.ws, Checks: c.checks, Settings: c.settings, InsecureSkipTls: spec.InsecureSkipTLS,
-			AuthMode: c.authMode, AuthProfileID: c.authProfileID, HooksScript: c.hooks,
+			AuthMode: c.authMode, AuthProfileID: c.authProfileID, HooksScript: c.hooks, FileScript: c.fileScript,
 			SortOrder: int32(next), //nolint:gosec // small
 		})
 		if err != nil {
@@ -207,7 +215,7 @@ func (s *Service) UpdateRequest(ctx context.Context, a domain.Actor, id uint64, 
 			QueryParams: c.query, Headers: c.headers, Cookies: c.cookies, BodyType: c.bodyType, Body: c.body,
 			GraphqlQuery: c.gqlQuery, GraphqlVariables: c.gqlVars, GraphqlOperationName: c.gqlOp,
 			WsConfig: c.ws, Checks: c.checks, Settings: c.settings, InsecureSkipTls: spec.InsecureSkipTLS,
-			AuthMode: c.authMode, AuthProfileID: c.authProfileID, HooksScript: c.hooks,
+			AuthMode: c.authMode, AuthProfileID: c.authProfileID, HooksScript: c.hooks, FileScript: c.fileScript,
 			ID: id, WorkspaceID: a.WorkspaceID,
 		})
 		return affected(n, err, "request")

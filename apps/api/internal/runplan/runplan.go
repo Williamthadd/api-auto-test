@@ -109,6 +109,8 @@ type EngineConfig struct {
 	NeedsBody  bool               `json:"needsBody"`
 	Options    map[string]any     `json:"options"`
 	Dataset    *EngineDataset     `json:"dataset,omitempty"`
+	// LiteralBody sends the request's body as it is, without resolving templates in it.
+	LiteralBody bool `json:"literalBody,omitempty"`
 	// AllowedHosts is null when requests may go to any host that passes the guard.
 	AllowedHosts []string `json:"allowedHosts"`
 }
@@ -274,6 +276,7 @@ func Build(in Inputs) (Plan, error) {
 	cfg := EngineConfig{
 		Version: 1, Mode: in.Mode, AuthTest: in.AuthTest && in.Mode == domain.RunKindDebug, Request: req,
 		Debug: EngineDebug{MaxBodyBytes: in.MaxDebugBody, MaxBinaryBytes: maxBinary, Send: !in.DryRun}, AllowedHosts: in.AllowedHosts,
+		LiteralBody: in.Request.LiteralBody,
 	}
 	if ds := in.Request.Dataset; ds != nil {
 		cfg.Dataset = &EngineDataset{Strategy: ds.Strategy, OnExhausted: ds.OnExhausted, Columns: ds.Columns, Rows: ds.Rows}

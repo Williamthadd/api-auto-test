@@ -18,8 +18,8 @@ const createRequest = `-- name: CreateRequest :execresult
 INSERT INTO requests (
   collection_id, name, protocol, method, url, query_params, headers, cookies, body_type, body,
   graphql_query, graphql_variables, graphql_operation_name, ws_config, checks, settings,
-  insecure_skip_tls, auth_mode, auth_profile_id, hooks_script, sort_order
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  insecure_skip_tls, auth_mode, auth_profile_id, hooks_script, file_script, sort_order
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 `
 
 type CreateRequestParams struct {
@@ -43,6 +43,7 @@ type CreateRequestParams struct {
 	AuthMode             RequestsAuthMode
 	AuthProfileID        sql.NullInt64
 	HooksScript          sql.NullString
+	FileScript           dbtypes.NullJSON
 	SortOrder            int32
 }
 
@@ -68,6 +69,7 @@ func (q *Queries) CreateRequest(ctx context.Context, arg CreateRequestParams) (s
 		arg.AuthMode,
 		arg.AuthProfileID,
 		arg.HooksScript,
+		arg.FileScript,
 		arg.SortOrder,
 	)
 }
@@ -92,7 +94,7 @@ func (q *Queries) DeleteRequest(ctx context.Context, arg DeleteRequestParams) (i
 }
 
 const getRequest = `-- name: GetRequest :one
-SELECT r.id, r.collection_id, r.name, r.method, r.url, r.query_params, r.headers, r.body, r.auth_mode, r.auth_profile_id, r.sort_order, r.created_at, r.updated_at, r.protocol, r.body_type, r.cookies, r.graphql_query, r.graphql_variables, r.graphql_operation_name, r.ws_config, r.checks, r.settings, r.insecure_skip_tls, r.hooks_script FROM requests r
+SELECT r.id, r.collection_id, r.name, r.method, r.url, r.query_params, r.headers, r.body, r.auth_mode, r.auth_profile_id, r.sort_order, r.created_at, r.updated_at, r.protocol, r.body_type, r.cookies, r.graphql_query, r.graphql_variables, r.graphql_operation_name, r.ws_config, r.checks, r.settings, r.insecure_skip_tls, r.hooks_script, r.file_script FROM requests r
 JOIN collections c ON c.id = r.collection_id
 WHERE r.id = ? AND c.workspace_id = ?
 `
@@ -130,6 +132,7 @@ func (q *Queries) GetRequest(ctx context.Context, arg GetRequestParams) (Request
 		&i.Settings,
 		&i.InsecureSkipTls,
 		&i.HooksScript,
+		&i.FileScript,
 	)
 	return i, err
 }
@@ -186,7 +189,7 @@ func (q *Queries) ListRequestSummaries(ctx context.Context, workspaceID uint64) 
 }
 
 const listRequestsInWorkspace = `-- name: ListRequestsInWorkspace :many
-SELECT r.id, r.collection_id, r.name, r.method, r.url, r.query_params, r.headers, r.body, r.auth_mode, r.auth_profile_id, r.sort_order, r.created_at, r.updated_at, r.protocol, r.body_type, r.cookies, r.graphql_query, r.graphql_variables, r.graphql_operation_name, r.ws_config, r.checks, r.settings, r.insecure_skip_tls, r.hooks_script FROM requests r
+SELECT r.id, r.collection_id, r.name, r.method, r.url, r.query_params, r.headers, r.body, r.auth_mode, r.auth_profile_id, r.sort_order, r.created_at, r.updated_at, r.protocol, r.body_type, r.cookies, r.graphql_query, r.graphql_variables, r.graphql_operation_name, r.ws_config, r.checks, r.settings, r.insecure_skip_tls, r.hooks_script, r.file_script FROM requests r
 JOIN collections c ON c.id = r.collection_id
 WHERE c.workspace_id = ?
 ORDER BY r.collection_id, r.sort_order, r.id
@@ -226,6 +229,7 @@ func (q *Queries) ListRequestsInWorkspace(ctx context.Context, workspaceID uint6
 			&i.Settings,
 			&i.InsecureSkipTls,
 			&i.HooksScript,
+			&i.FileScript,
 		); err != nil {
 			return nil, err
 		}
@@ -284,7 +288,7 @@ UPDATE requests SET
   requests.body_type = ?, requests.body = ?,
   requests.graphql_query = ?, requests.graphql_variables = ?, requests.graphql_operation_name = ?,
   requests.ws_config = ?, requests.checks = ?, requests.settings = ?, requests.insecure_skip_tls = ?,
-  requests.auth_mode = ?, requests.auth_profile_id = ?, requests.hooks_script = ?
+  requests.auth_mode = ?, requests.auth_profile_id = ?, requests.hooks_script = ?, requests.file_script = ?
 WHERE requests.id = ?
   AND requests.collection_id IN (SELECT c.id FROM collections c WHERE c.workspace_id = ?)
 `
@@ -309,6 +313,7 @@ type UpdateRequestParams struct {
 	AuthMode             RequestsAuthMode
 	AuthProfileID        sql.NullInt64
 	HooksScript          sql.NullString
+	FileScript           dbtypes.NullJSON
 	ID                   uint64
 	WorkspaceID          uint64
 }
@@ -334,6 +339,7 @@ func (q *Queries) UpdateRequest(ctx context.Context, arg UpdateRequestParams) (i
 		arg.AuthMode,
 		arg.AuthProfileID,
 		arg.HooksScript,
+		arg.FileScript,
 		arg.ID,
 		arg.WorkspaceID,
 	)

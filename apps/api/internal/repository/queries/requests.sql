@@ -22,8 +22,8 @@ WHERE r.id = ? AND c.workspace_id = ?;
 INSERT INTO requests (
   collection_id, name, protocol, method, url, query_params, headers, cookies, body_type, body,
   graphql_query, graphql_variables, graphql_operation_name, ws_config, checks, settings,
-  insecure_skip_tls, auth_mode, auth_profile_id, hooks_script, sort_order
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+  insecure_skip_tls, auth_mode, auth_profile_id, hooks_script, file_script, sort_order
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
 
 -- name: UpdateRequest :execrows
 UPDATE requests SET
@@ -32,7 +32,7 @@ UPDATE requests SET
   requests.body_type = ?, requests.body = ?,
   requests.graphql_query = ?, requests.graphql_variables = ?, requests.graphql_operation_name = ?,
   requests.ws_config = ?, requests.checks = ?, requests.settings = ?, requests.insecure_skip_tls = ?,
-  requests.auth_mode = ?, requests.auth_profile_id = ?, requests.hooks_script = ?
+  requests.auth_mode = ?, requests.auth_profile_id = ?, requests.hooks_script = ?, requests.file_script = ?
 WHERE requests.id = sqlc.arg('id')
   AND requests.collection_id IN (SELECT c.id FROM collections c WHERE c.workspace_id = sqlc.arg('workspace_id'));
 

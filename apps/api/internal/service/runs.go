@@ -116,6 +116,7 @@ func (s *Service) buildRequestSnapshot(ctx context.Context, a domain.Actor, requ
 			return domain.RunRequestSnapshot{}, v.Err()
 		}
 	}
+	spec.FileScript = nil // only the browser runs it
 	// The script a run executes is the request's own or the nearest folder's. It is
 	// stored in the snapshot (so history stays reproducible) and checked before
 	// anything is queued: syntax errors come back with line numbers, and imports
@@ -389,6 +390,12 @@ func (s *Service) SendRequest(ctx context.Context, a domain.Actor, requestID uin
 	req, err := s.buildRequestSnapshot(ctx, a, requestID, in.Request, in.EnvironmentID, in.DatasetUse)
 	if err != nil {
 		return domain.DebugResult{}, err
+	}
+	if in.LiteralBody {
+		if b := req.Request.BodyType; b != domain.BodyJSON && b != domain.BodyRaw {
+			return domain.DebugResult{}, domain.Invalid("literalBody", "needs a json or raw body")
+		}
+		req.LiteralBody = true
 	}
 	return s.runDebug(ctx, a, req, in.EnvironmentID, nil)
 }

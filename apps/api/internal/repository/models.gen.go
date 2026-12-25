@@ -1114,6 +1114,7 @@ type Request struct {
 	Settings             dbtypes.NullJSON
 	InsecureSkipTls      bool
 	HooksScript          sql.NullString
+	FileScript           dbtypes.NullJSON
 }
 
 type Run struct {

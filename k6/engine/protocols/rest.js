@@ -106,7 +106,8 @@ export function prepareRest(config, resolver, auth, opts = {}) {
     body = ov.body.text;
     if (ov.body.json) setDefaultHeader(headers, 'Content-Type', 'application/json');
   } else {
-    body = buildBody(r, resolve, headers, givenBody);
+    // A body made from a file is data: "{{apiKey}}" in a cell must not become the key.
+    body = buildBody(r, config.literalBody ? (text) => text : resolve, headers, givenBody);
   }
 
   const req = { url, headers, cookies: buildCookies(r.cookies, resolve), digest: null };

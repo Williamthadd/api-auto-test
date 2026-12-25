@@ -74,7 +74,7 @@ Base path: `/api/v1`. Every resource lives under a workspace:
 | `POST /workspaces/{w}/requests/{id}/script/validate` | viewer | same, for the request's own script |
 | `POST /workspaces/{w}/requests/{id}/script/dry-run` | editor | `{environmentId?, request?, iterations: 1–10, send, datasetId?, datasetStrategy?, datasetOnExhausted?}` → `DebugResult` with one entry per iteration in `iterations`. `send: false` (default in the UI) sends nothing and applies no auth |
 | `GET /workspaces/{w}/datasets/{id}/preview?limit=` | viewer | first rows (already listed in phase 1) |
-| `POST /workspaces/{w}/requests/{id}/send` | editor | debug Send (synchronous): `{environmentId?, request?}`, where `request` is unsaved editor state; returns a `DebugResult` |
+| `POST /workspaces/{w}/requests/{id}/send` | editor | debug Send (synchronous): `{environmentId?, request?, literalBody?}`, where `request` is unsaved editor state; returns a `DebugResult`. `literalBody: true` sends a `json` or `raw` body exactly as given: `{{…}}` in it stays text (used for bodies made from a file). The URL, parameters and headers are still resolved |
 | `POST /workspaces/{w}/runs` | editor | start a load test (REST, GraphQL and WebSocket requests): `{requestId, environmentId?, loadProfileId \| load}`; returns `202` and the run |
 | `GET/POST /workspaces/{w}/flows` · `GET/PUT/DELETE …/{id}` | viewer/editor | automation flows (below). Items include `lastRun`. DELETE keeps the flow's past runs |
 | `POST /workspaces/{w}/flows/{id}/run` | editor | run the saved flow: `{environmentId?}`; returns `202` and the run (`kind: flow`) |
@@ -113,9 +113,14 @@ Base path: `/api/v1`. Every resource lives under a workspace:
   "insecureSkipTlsVerify": false,
   "authMode": "inherit",                 // inherit | none | profile
   "authProfileId": null,
-  "hooksScript": null                    // null = inherit from the nearest collection
+  "hooksScript": null,                   // null = inherit from the nearest collection
+  "fileScript": null                     // REST only: {"language": "python" | "javascript", "source": "..."}
 }
 ```
+
+`fileScript` turns the rows of an uploaded file into request bodies ("From file" in the UI). The server
+only stores it: it runs in the user's browser, and the server never sees the file. Each body it makes is sent
+with `POST …/requests/{id}/send`. Run snapshots leave the script out.
 
 ## Auth profiles
 

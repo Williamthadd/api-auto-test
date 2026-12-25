@@ -238,6 +238,31 @@ func TestRequestSpec(t *testing.T) {
 				t.Error("blank script kept")
 			}
 		}},
+		{name: "file script", mutate: func(r *RequestSpec) {
+			r.FileScript = &FileScript{Language: FileScriptPython, Source: "def transform(rows, ctx):\n    return []\n"}
+		}, check: func(t *testing.T, r RequestSpec) {
+			if r.FileScript == nil || r.FileScript.Language != FileScriptPython {
+				t.Errorf("file script = %+v", r.FileScript)
+			}
+		}},
+		{name: "file script language and size", mutate: func(r *RequestSpec) {
+			r.FileScript = &FileScript{Language: "ruby", Source: strings.Repeat("x", lim.MaxScriptBytes+1)}
+		}, want: []string{"fileScript.language", "fileScript.source"}},
+		{name: "blank file script dropped", mutate: func(r *RequestSpec) {
+			r.FileScript = &FileScript{Language: FileScriptJavaScript, Source: " \n"}
+		}, check: func(t *testing.T, r RequestSpec) {
+			if r.FileScript != nil {
+				t.Error("blank file script kept")
+			}
+		}},
+		{name: "file script is for REST only", mutate: func(r *RequestSpec) {
+			r.Protocol, r.GraphQL = ProtocolGraphQL, &GraphQL{Query: "{a}"}
+			r.FileScript = &FileScript{Language: FileScriptJavaScript, Source: "x"}
+		}, check: func(t *testing.T, r RequestSpec) {
+			if r.FileScript != nil {
+				t.Error("file script kept on a GraphQL request")
+			}
+		}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

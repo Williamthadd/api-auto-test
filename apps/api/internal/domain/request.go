@@ -167,6 +167,24 @@ type RequestSpec struct {
 	AuthMode        AuthMode        `json:"authMode"`
 	AuthProfileID   *uint64         `json:"authProfileId"`
 	HooksScript     *string         `json:"hooksScript"`
+	// FileScript builds request bodies from an uploaded file. It runs in the
+	// user's browser, never on the server, so runs do not carry it.
+	FileScript *FileScript `json:"fileScript"`
+}
+
+// FileScriptLanguage is the language of a FileScript.
+type FileScriptLanguage string
+
+// Languages a FileScript can be written in.
+const (
+	FileScriptPython     FileScriptLanguage = "python"
+	FileScriptJavaScript FileScriptLanguage = "javascript"
+)
+
+// FileScript is the script that turns the rows of a file into request bodies.
+type FileScript struct {
+	Language FileScriptLanguage `json:"language"`
+	Source   string             `json:"source"`
 }
 
 // Request is a stored request definition.
@@ -239,6 +257,9 @@ func (r *RequestSpec) Normalize() {
 	if r.HooksScript != nil && strings.TrimSpace(*r.HooksScript) == "" {
 		r.HooksScript = nil
 	}
+	if r.Protocol != ProtocolREST || r.FileScript != nil && strings.TrimSpace(r.FileScript.Source) == "" {
+		r.FileScript = nil
+	}
 	for _, list := range []*[]KV{&r.QueryParams, &r.Headers, &r.Cookies} {
 		if *list == nil {
 			*list = []KV{}
@@ -288,6 +309,10 @@ func (r *RequestSpec) Validate(lim Limits) error {
 		v.Addf("authMode", "must be inherit, none or profile")
 	}
 	ValidateScript(&v, "hooksScript", r.HooksScript, lim)
+	if f := r.FileScript; f != nil {
+		v.Check(f.Language == FileScriptPython || f.Language == FileScriptJavaScript, "fileScript.language", "must be python or javascript")
+		ValidateScript(&v, "fileScript.source", &f.Source, lim)
+	}
 	return v.Err()
 }
 

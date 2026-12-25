@@ -78,6 +78,32 @@ func TestCollectionsAndRequestsIntegration(t *testing.T) {
 		}
 	})
 
+	t.Run("file script", func(t *testing.T) {
+		script := map[string]any{"language": "python", "source": "def transform(rows, ctx):\n    return []\n"}
+		r := create[domain.Request](api, "alice", ws+"/requests", map[string]any{
+			"collectionId": other.ID, "name": "Import schedules", "method": "PUT", "url": "https://api.example.com/schedules", "fileScript": script,
+		})
+		path := fmt.Sprintf("%s/requests/%d", ws, r.ID)
+		if got := get[domain.Request](api, "alice", path); got.FileScript == nil || got.FileScript.Language != domain.FileScriptPython || got.FileScript.Source != script["source"] {
+			t.Fatalf("file script after create = %+v", got.FileScript)
+		}
+		if dup := create[domain.Request](api, "alice", path+"/duplicate", nil); dup.FileScript == nil || *dup.FileScript != *r.FileScript {
+			t.Errorf("file script of the copy = %+v", dup.FileScript)
+		}
+		// PUT replaces the whole request, so leaving the script out removes it.
+		var upd domain.Request
+		api.do("alice", http.MethodPut, path, map[string]any{"name": "Import schedules", "method": "PUT", "url": "https://api.example.com/schedules"}).expect(http.StatusOK).decode(&upd)
+		if got := get[domain.Request](api, "alice", path); upd.FileScript != nil || got.FileScript != nil {
+			t.Errorf("file script after a replace without it = %+v / %+v", upd.FileScript, got.FileScript)
+		}
+		bad := api.do("alice", http.MethodPost, ws+"/requests", map[string]any{
+			"collectionId": other.ID, "name": "x", "method": "POST", "url": "https://api.example.com", "fileScript": map[string]any{"language": "bash", "source": "ls"},
+		}).expect(http.StatusBadRequest)
+		if !slices.Contains(bad.fieldNames(), "fileScript.language") {
+			t.Errorf("fields = %v", bad.fieldNames())
+		}
+	})
+
 	t.Run("GraphQL and WebSocket requests", func(t *testing.T) {
 		g := create[domain.Request](api, "alice", ws+"/requests", map[string]any{
 			"collectionId": users.ID, "protocol": "graphql", "name": "Me", "method": "DELETE",

@@ -75,6 +75,8 @@ type RunRequestSnapshot struct {
 	// AuthTest marks a "Test auth" run: the engine only acquires the profile's
 	// credential and reports the exchange; Request is a placeholder.
 	AuthTest bool `json:"authTest,omitempty"`
+	// LiteralBody marks a body made from a file: templates in it are not resolved.
+	LiteralBody bool `json:"literalBody,omitempty"`
 }
 
 // DebugOptions configure a debug run.
@@ -216,6 +218,8 @@ type StartRunInput struct {
 type SendInput struct {
 	EnvironmentID *uint64      `json:"environmentId"`
 	Request       *RequestSpec `json:"request"`
+	// LiteralBody sends the body exactly as given: {{templates}} in it are data, not variables.
+	LiteralBody bool `json:"literalBody"`
 	DatasetUse
 }
 
