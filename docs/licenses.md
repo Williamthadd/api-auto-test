@@ -42,4 +42,5 @@ The project's own license has not been chosen yet. That is the repository owner'
 | Pyodide (includes CPython, PSF-2.0) | MPL-2.0 | Python file scripts in the browser; unmodified files from the npm package |
 | fflate | MIT | unzipping .xlsx files in the browser |
 | esbuild (Go package `github.com/evanw/esbuild`) | MIT | parsing hooks scripts before they run |
+| modelcontextprotocol/go-sdk | Apache-2.0 (older parts MIT) | MCP server in the API |
 | coder/websocket | ISC | API and testbed WebSocket support |

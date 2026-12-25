@@ -92,6 +92,15 @@ Base path: `/api/v1`. Every resource lives under a workspace:
 | `PUT /admin/workspaces/{w}/quota` | admin | `{maxVus, maxDurationSec, maxConcurrentRuns, maxRunsPerDay, maxFlowRunsPerDay?}`; leaving out `maxFlowRunsPerDay` keeps its value |
 | `POST /admin/workspaces/{w}/allowlist/{id}/verify` | admin | manual verification |
 
+## MCP server
+
+`POST /api/mcp` (no `/v1`: the protocol has its own versions) speaks the
+[Model Context Protocol](https://modelcontextprotocol.io) over streamable HTTP, without sessions. It uses the
+same authentication, CORS and rate limit as the API. The tools: `list_requests`, `get_request`,
+`list_environments`, `list_auth_profiles`, `create_collection`, `create_requests`, `update_request` and
+`delete_requests`. Each takes an optional `workspaceId`, needed only if the user has several workspaces.
+None of them sends a request. See the README for what they do and D116–D118 for why.
+
 ## Request definition (`RequestSpec`)
 
 ```jsonc

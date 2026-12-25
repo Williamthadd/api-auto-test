@@ -125,6 +125,9 @@ Supporting packages:
 | Runs | start, list (by cursor or page number), detail, metrics, logs, abort, delete (one or many), **WebSocket stream** |
 | Admin | set a workspace quota, verify an allowlist entry |
 
+`/api/mcp` is the MCP server for AI tools (`internal/mcpserver`). It reaches the service through a small
+interface without any way to send or run requests, hides credentials, and keeps duplicates out (D116–D118).
+
 ### 4.3 Tenancy and authorization
 
 - A **workspace** owns all data. Every query on workspace data filters by `workspace_id`.

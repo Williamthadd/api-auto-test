@@ -730,3 +730,23 @@ checks, masking and history then need nothing new. The view separates "could not
 (D109): the first is safe to repeat, the second is left out of "Send the remaining". A body that the server
 accepted is remembered per address and environment until the tab is closed, so generating again after a fix
 does not send it twice. Sending stops when the page is closed, and the page warns about that.
+
+**D116. The MCP server is a route of the API** (`/api/mcp`, streamable HTTP without sessions), not a program of
+its own. One address works from every project and editor, nothing is installed, and it is updated with the app. It
+uses the official Go SDK. The UI refreshes its requests when the window gets the focus, because changes now
+come from outside; TanStack Query's own focus detection misses a switch between two visible windows.
+
+**D117. The MCP server cannot send, by construction.** Saved requests may point at production, and an AI that
+misreads a task must not reach it. `mcpserver.Backend`, its only access to the app, has no method that sends or
+runs, and a test fixes the list of methods and tools. It also does not show credentials, in three steps: auth
+profiles are reduced to id, name and type; secret values are never decrypted; and credentials written into
+requests are replaced by `[[hidden]]`, because people do paste tokens into headers. Text that cannot be read
+for certain is hidden as a whole. On an update the mark is replaced by the stored value at the same place, and
+refused where the place is unclear (inside a list, which may have been reordered).
+
+**D118. An AI may not add a request twice.** Same protocol, method, host and path is the same request; ids in the
+path and variables with known values are ignored (`domain/duplicate.go`). Different parameters or bodies alone do
+not make a new one, as an AI invents those, but people do keep variants on purpose. So a variant is accepted only
+with `variantOf`, the id of the existing request, and never if it is identical. The check runs with the workspace
+row locked, as AI tools call in parallel. The UI has no such rule. Deleting needs the id and the name, and refuses
+requests that an automation test uses; changes are audited, since nobody watches each one.

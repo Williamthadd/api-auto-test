@@ -2,8 +2,8 @@
 
 Design API requests Postman-style (REST, GraphQL, WebSocket), connect them into **automation tests** that
 run in order and pass values along, **send the rows of a spreadsheet** as JSON bodies, and run **load,
-stress, spike and soak tests** against them with [k6](https://k6.io). Self-hostable: a Go API and worker, a React UI,
-MySQL and Redis.
+stress, spike and soak tests** against them with [k6](https://k6.io). An AI such as Claude Code can **add and change
+requests from your other projects** over MCP. Self-hostable: a Go API and worker, a React UI, MySQL and Redis.
 
 > Status: **phase 8 (hardening and docs)**. All phases of [docs/PROMPT.md](docs/PROMPT.md) §10 have
 > a working core. The list of what is **not** built yet is at the end of this file.
@@ -189,6 +189,52 @@ curl -s -H "$J" -X POST $API/runs -d "{\"requestId\":$REQ,\"environmentId\":$ENV
 ```
 
 The full API is in [docs/api.md](docs/api.md).
+
+## Let an AI in another project manage requests (MCP)
+
+Bichon Test has an MCP server, so that Claude Code (or another AI tool that supports MCP) can add, change
+and delete saved requests while you work in a different project. This app only has to be running.
+
+Register it once, for all your projects:
+
+```sh
+claude mcp add --transport http --scope user bichon-test http://localhost:5173/api/mcp
+```
+
+Without the `claude` command, or for one project only, put this into a file named `.mcp.json` in the root of
+the other project:
+
+```json
+{ "mcpServers": { "bichon-test": { "type": "http", "url": "http://localhost:5173/api/mcp" } } }
+```
+
+Start a new Claude Code session there and ask, for example: *"Add all routes of this project to Bichon Test,
+in a collection named Orders API. Show me a preview first."* The requests are saved at once, and appear in
+the app when you return to its window.
+
+| The AI can | The AI cannot |
+| --- | --- |
+| List collections, requests, environments and auth profiles | Send a request, or start a load or automation test |
+| Create collections; add up to 100 requests per call | Delete collections; change environments or auth profiles |
+| Change requests, field by field | See or change scripts |
+| Delete requests, by id and name | Delete a request that an automation test uses |
+
+- **No duplicates.** A request is not added if the workspace already has one with the same method and address.
+  `/orders/{{id}}`, `/orders/:id` and `/orders/42` count as the same address, and `{{baseUrl}}` is compared
+  with its values in your environments. If you want a second request for the same address, with other
+  parameters, body or auth, say so: the AI then has to name the existing one. An exact copy is never added.
+- **No passwords.** For an auth profile the AI sees only id, name and type. Credentials inside requests and
+  variables (an `Authorization` header, the password of a login form, `?api_key=`) are shown as `[[hidden]]`
+  and stay as they are when the AI changes something else. They are found by the name of the field and by
+  known patterns, so a secret in a field with a harmless name can still be seen.
+- **No sending.** The MCP server has no function for it. An AI that may run commands on your computer could
+  still call an API with `curl`, as it could without Bichon Test. It is told not to; to be sure, do not
+  approve such commands.
+- **Unsaved changes win.** If you have unsaved changes in a request that the AI changed, saving yours
+  replaces the AI's.
+- Every change is recorded in the workspace's audit log (`GET /api/v1/workspaces/{id}/audit-logs`, actions `mcp.…`).
+
+The MCP server has no login of its own: like the rest of the app, it is for your own computer only.
 
 ## Automation tests
 

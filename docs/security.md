@@ -134,6 +134,18 @@ targets. Treat layer 2 for WebSockets as unverified until a test shows it.
 The sandbox was tested in Chrome only. It relies on standard features (`sandbox`, CSP), but other browsers
 have not been checked.
 
+## Implemented (MCP server)
+
+| Control | Where |
+| --- | --- |
+| No tool sends a request or starts a run, and the server's interface to the app has no method for it | `mcpserver.Backend`, `TestMCPCannotSend` |
+| Auth profiles: only id, name and type. Not even the settings, which hold user names and may hold a login body | `listAuthProfiles`, `TestMCPShowsNoCredentials` |
+| Credentials inside requests, checks and variables are replaced by a mark, by field name and by known patterns; unreadable text is hidden as a whole | `mcpserver/credentials.go`, fuzz test |
+| The mark is never stored: it becomes the stored value again, or the change is refused | `restore*`, `TestMCPShowsNoCredentials` |
+| Scripts and the contents of files are not shown | `mcpserver.view` |
+| Same authentication, roles, workspace scoping, body limit and rate limit as the API; other websites are refused by the CORS policy, DNS rebinding by nginx and the SDK | `httpapi/server.go`, `TestMCPAccess` |
+| Every change is audited (`mcp.*`) | `service/agent.go` |
+
 ## Planned, by phase
 
 | Requirement | Phase |
@@ -162,6 +174,8 @@ worker (Redis carries ids only; the worker re-reads MySQL and re-checks scripts)
 | Secret or token exfiltration through output | Redaction of stored values (plain, URL, base64, Basic), engine masking of acquired credentials, scrubbing of acquisition responses, write-only secrets | Implemented and tested |
 | A user script reads files or loads code | Import allowlist (parser), `open()` and `require()` removed at run time, no remote modules | Implemented; the k6 process still runs as the worker user |
 | A saved file script attacks the member who runs it | Sealed frame and worker without origin or network (D111); every body is shown before it is sent | Implemented; tested in Chrome |
+| An AI tool sends requests to production through the MCP server | It has no such function (D117). An AI with a shell can still use `curl`, against the saved URL or this app's API; it is only told not to | Implemented; the shell is outside this app's control |
+| An AI tool reads credentials through the MCP server | Hidden (D117). A secret in a field with a harmless name and without a known pattern is not recognized | Implemented, with that limit |
 | Quota abuse (VUs, duration, concurrency, runs per day) | Checked under a row lock; rejected with the limit named; kill switch | Implemented |
 | Credential stuffing through login flows | One retry per second per VU on a failed login; a bad login fails the run at setup | Implemented |
 | Cross-workspace access | Every query filters by workspace; non-members get 404; tested | Implemented |
