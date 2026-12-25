@@ -28,6 +28,7 @@ import {
 } from '../../lib/tree';
 import { readTreeDrag, TREE_DRAG_TYPE, type TreeDragItem } from '../../lib/treeDrag';
 import { useWorkspaceUI } from '../../store/workspace-ui';
+import { closeFileSession } from '../file-body/session';
 import { methodClass } from '../requests/methods';
 import { CurlExportDialog } from '../requests/CurlExportDialog';
 import { curlAuthNote } from '../requests/curlAuthNote';
@@ -76,6 +77,7 @@ export function CollectionsTree({ workspaceId }: { workspaceId: number }) {
     run(async () => {
       await deleteRequest(workspaceId, r.id);
       closeTab(workspaceId, r.id);
+      closeFileSession(r.id);
       clearDraft(r.id);
       if (activeRequestId === r.id) void navigate(`/w/${String(workspaceId)}`);
     });

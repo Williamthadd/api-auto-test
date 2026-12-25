@@ -40,3 +40,12 @@ export function templateVariables(input: string): string[] {
   }
   return names;
 }
+
+/**
+ * Fills in variables for display, such as the address behind {{baseUrl}}. Like the engine, it
+ * does so once: a value that contains {{…}} is not filled in again. Names that are not in
+ * `values` stay as they are, so a secret or an unknown variable is still visible as one.
+ */
+export function fillTemplate(input: string, values: ReadonlyMap<string, string>): string {
+  return input.replace(placeholder, (whole, name: string) => values.get(name) ?? whole);
+}

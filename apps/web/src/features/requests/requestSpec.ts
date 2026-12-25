@@ -3,6 +3,9 @@ import { deepEqual } from '../../lib/deepEqual';
 
 export const HTTP_METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'] as const;
 
+/** The methods whose body can be made from a file. */
+export const FILE_BODY_METHODS: readonly string[] = ['POST', 'PUT'];
+
 export const defaultSettings: RequestSettings = {
   timeoutMs: 30_000,
   followRedirects: true,

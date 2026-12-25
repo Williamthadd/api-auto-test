@@ -21,6 +21,7 @@ import { ResizeHandle } from '../../components/ResizeHandle';
 import { SIDEBAR_MAX, SIDEBAR_MIN } from '../../lib/layout';
 import { CollectionsTree } from '../collections/CollectionsTree';
 import { EnvironmentsDialog } from '../environments/EnvironmentsDialog';
+import { closeFileSession, isSending, useFileBody } from '../file-body/session';
 import { methodClass } from '../requests/methods';
 import { isDirty, specOf } from '../requests/requestSpec';
 import {
@@ -301,7 +302,16 @@ function RequestTabs({ workspaceId }: { workspaceId: number }) {
         ? 'Discard unsaved changes?'
         : `Discard unsaved changes in ${String(unsaved)} ${unsaved === 1 ? 'request' : 'requests'}?`;
     if (unsaved > 0 && !window.confirm(question)) return;
-    for (const id of ids) clearDraft(id);
+    if (
+      ids.some(isSending) &&
+      !window.confirm('Requests from a file are still being sent. Stop sending and close?')
+    ) {
+      return;
+    }
+    for (const id of ids) {
+      clearDraft(id);
+      closeFileSession(id);
+    }
     closeTabs(workspaceId, ids);
     if (activeId !== null && ids.includes(activeId)) {
       const rest = tabs.filter((t) => !ids.includes(t));
@@ -418,13 +428,18 @@ function RequestTabs({ workspaceId }: { workspaceId: number }) {
   );
 }
 
-/** Warns before leaving the page while anything has unsaved edits (drafts live in memory). */
+/**
+ * Warns before leaving the page while anything has unsaved edits (drafts live in memory),
+ * or while requests from a file are being sent (the page sends them one by one).
+ */
 function useUnsavedChangesGuard() {
   const hasDrafts = useWorkspaceUI(
     (s) => Object.keys(s.drafts).length > 0 || Object.keys(s.flowDrafts).length > 0,
   );
+  const sending = useFileBody((s) => Object.values(s.sessions).some((f) => f.sending !== null));
+  const warn = hasDrafts || sending;
   useEffect(() => {
-    if (!hasDrafts) return;
+    if (!warn) return;
     const onBeforeUnload = (e: BeforeUnloadEvent) => {
       e.preventDefault();
     };
@@ -432,5 +447,5 @@ function useUnsavedChangesGuard() {
     return () => {
       window.removeEventListener('beforeunload', onBeforeUnload);
     };
-  }, [hasDrafts]);
+  }, [warn]);
 }

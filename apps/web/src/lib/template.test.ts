@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { templateVariables, tokenizeTemplate } from './template';
+import { fillTemplate, templateVariables, tokenizeTemplate } from './template';
 
 describe('tokenizeTemplate', () => {
   const known = new Set(['baseUrl', 'token']);
@@ -32,5 +32,20 @@ describe('tokenizeTemplate', () => {
 describe('templateVariables', () => {
   it('lists plain variables and skips built-ins', () => {
     expect(templateVariables('{{a}}/{{ b }}/{{$randomInt(1,5)}}')).toEqual(['a', 'b']);
+  });
+});
+
+describe('fillTemplate', () => {
+  const values = new Map([
+    ['baseUrl', 'https://api.example.test'],
+    ['nested', '{{baseUrl}}/v2'],
+  ]);
+  it.each([
+    ['{{baseUrl}}/a?x={{ baseUrl }}', 'https://api.example.test/a?x=https://api.example.test'],
+    ['{{unknown}}/{{$uuid}}', '{{unknown}}/{{$uuid}}'],
+    ['{{nested}}', '{{baseUrl}}/v2'], // the engine fills in once, too
+    ['no variables', 'no variables'],
+  ])('%s', (input, want) => {
+    expect(fillTemplate(input, values)).toBe(want);
   });
 });

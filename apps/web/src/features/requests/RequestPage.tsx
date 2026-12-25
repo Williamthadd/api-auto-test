@@ -13,6 +13,7 @@ import { useWorkspaceUI } from '../../store/workspace-ui';
 import { ResizeHandle } from '../../components/ResizeHandle';
 import { RESPONSE_MIN, responseMax } from '../../lib/layout';
 import { AuthProfilesDialog } from '../auth-profiles/AuthProfilesDialog';
+import { FileBodyPanel } from '../file-body/FileBodyPanel';
 import { LoadTestPanel } from '../load/LoadTestPanel';
 import {
   useAuthProfiles,
@@ -33,15 +34,19 @@ import { protocolTabs, type EditorTab } from './protocolTabs';
 import { ResponseViewer } from './ResponseViewer';
 import { ScriptsEditor } from './ScriptsEditor';
 import { SettingsEditor } from './SettingsEditor';
-import { HTTP_METHODS, cleanSpec, isDirty, specOf } from './requestSpec';
+import { FILE_BODY_METHODS, HTTP_METHODS, cleanSpec, isDirty, specOf } from './requestSpec';
+import { UnknownVariables } from './UnknownVariables';
 import { VariableInput } from './VariableInput';
 import { methodClass } from './methods';
 
 const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform);
 const modKey = isMac ? '⌘' : 'Ctrl';
 
-/** Route element for /w/:workspaceId/r/:requestId (editor) and …/load (load test). */
-export function RequestPage({ mode }: { mode: 'edit' | 'load' }) {
+/** The views of a request: the editor, …/load (load test) and …/file (bodies from a file). */
+type Mode = 'edit' | 'load' | 'file';
+
+/** Route element for /w/:workspaceId/r/:requestId and its views. */
+export function RequestPage({ mode }: { mode: Mode }) {
   const ws = useWorkspaceId();
   const { requestId: raw } = useParams();
   const requestId = raw && /^\d+$/.test(raw) ? Number(raw) : NaN;
@@ -68,7 +73,7 @@ export function RequestPage({ mode }: { mode: 'edit' | 'load' }) {
   return <RequestWorkspace key={requestId} stored={q.data} mode={mode} />;
 }
 
-function RequestWorkspace({ stored, mode }: { stored: StoredRequest; mode: 'edit' | 'load' }) {
+function RequestWorkspace({ stored, mode }: { stored: StoredRequest; mode: Mode }) {
   const ws = useWorkspaceId();
   const qc = useQueryClient();
   const canEdit = useCanEdit();
@@ -181,7 +186,8 @@ function RequestWorkspace({ stored, mode }: { stored: StoredRequest; mode: 'edit
   };
 
   const doSend = () => {
-    if (!send.isPending && canEdit) send.mutate();
+    // The file view has its own Ctrl/⌘+Enter: it must not send the request's saved body.
+    if (mode !== 'file' && !send.isPending && canEdit) send.mutate();
   };
   const doSave = () => {
     if (dirty && !save.isPending && canEdit) save.mutate();
@@ -212,6 +218,14 @@ function RequestWorkspace({ stored, mode }: { stored: StoredRequest; mode: 'edit
 
   const base = `/w/${String(ws)}/r/${String(stored.id)}`;
   const isRest = spec.protocol === 'rest';
+  const takesFile = isRest && FILE_BODY_METHODS.includes(spec.method);
+  const views: { mode: Mode; to: string; label: string }[] = [
+    { mode: 'edit', to: base, label: 'Request' },
+    ...(takesFile || mode === 'file'
+      ? [{ mode: 'file' as const, to: `${base}/file`, label: 'From file' }]
+      : []),
+    { mode: 'load', to: `${base}/load`, label: 'Load test' },
+  ];
   const editorTabs: { id: EditorTab; label: string; count?: number }[] = [
     ...(isRest
       ? [
@@ -264,20 +278,16 @@ function RequestWorkspace({ stored, mode }: { stored: StoredRequest; mode: 'edit
           aria-label="Request view"
           className="flex rounded-md border border-zinc-200 p-0.5 text-sm dark:border-zinc-700"
         >
-          <Link
-            to={base}
-            aria-current={mode === 'edit' ? 'page' : undefined}
-            className={`rounded px-2.5 py-1 ${mode === 'edit' ? 'bg-zinc-200 font-medium dark:bg-zinc-700' : 'text-zinc-600 dark:text-zinc-400'}`}
-          >
-            Request
-          </Link>
-          <Link
-            to={`${base}/load`}
-            aria-current={mode === 'load' ? 'page' : undefined}
-            className={`rounded px-2.5 py-1 ${mode === 'load' ? 'bg-zinc-200 font-medium dark:bg-zinc-700' : 'text-zinc-600 dark:text-zinc-400'}`}
-          >
-            Load test
-          </Link>
+          {views.map((v) => (
+            <Link
+              key={v.mode}
+              to={v.to}
+              aria-current={mode === v.mode ? 'page' : undefined}
+              className={`rounded px-2.5 py-1 ${mode === v.mode ? 'bg-zinc-200 font-medium dark:bg-zinc-700' : 'text-zinc-600 dark:text-zinc-400'}`}
+            >
+              {v.label}
+            </Link>
+          ))}
         </nav>
         <Button
           variant="ghost"
@@ -319,6 +329,19 @@ function RequestWorkspace({ stored, mode }: { stored: StoredRequest; mode: 'edit
       {mode === 'load' ? (
         <div className="min-h-0 flex-1 overflow-y-auto">
           <LoadTestPanel requestId={stored.id} requestName={spec.name} dirty={dirty} />
+        </div>
+      ) : mode === 'file' ? (
+        <div className="min-h-0 flex-1 overflow-y-auto">
+          <FileBodyPanel
+            requestId={stored.id}
+            workspaceId={ws}
+            spec={spec}
+            onChange={update}
+            readOnly={readOnly}
+            modKey={modKey}
+            environmentId={environmentId}
+            environment={environment}
+          />
         </div>
       ) : (
         <div className="flex min-h-0 flex-1 flex-col">
@@ -504,12 +527,25 @@ function RequestWorkspace({ stored, mode }: { stored: StoredRequest; mode: 'edit
                 </div>
               )}
               {tab === 'body' && (
-                <BodyEditor
-                  spec={spec}
-                  onChange={update}
-                  readOnly={readOnly}
-                  knownVariables={known}
-                />
+                <div className="flex flex-col gap-3">
+                  <BodyEditor
+                    spec={spec}
+                    onChange={update}
+                    readOnly={readOnly}
+                    knownVariables={known}
+                  />
+                  {takesFile && (
+                    <p className="text-sm text-zinc-500">
+                      Is the data in a spreadsheet?{' '}
+                      <Link
+                        to={`${base}/file`}
+                        className="font-medium underline underline-offset-2"
+                      >
+                        Make the body from a file
+                      </Link>
+                    </p>
+                  )}
+                </div>
               )}
               {(tab === 'graphql' || tab === 'steps') && (
                 <ProtocolEditor
@@ -645,26 +681,4 @@ function protocolDefaults(spec: RequestSpec, protocol: Protocol): Partial<Reques
     graphql: null,
     ws: null,
   };
-}
-
-function UnknownVariables({
-  url,
-  known,
-  hasEnvironment,
-}: {
-  url: string;
-  known: ReadonlySet<string>;
-  hasEnvironment: boolean;
-}) {
-  const names = [...url.matchAll(/\{\{\s*([A-Za-z_][\w-]*)\s*\}\}/g)]
-    .map((m) => m[1] ?? '')
-    .filter((n) => n && !known.has(n));
-  if (names.length === 0) return null;
-  return (
-    <p className="px-4 pt-1 text-xs text-red-700 dark:text-red-400">
-      {hasEnvironment
-        ? `Not defined in the selected environment: ${[...new Set(names)].join(', ')}`
-        : `Select an environment that defines: ${[...new Set(names)].join(', ')}`}
-    </p>
-  );
 }

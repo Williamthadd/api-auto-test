@@ -3,6 +3,8 @@ import { loadPyodide } from 'pyodide';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { SHIFTS_PY } from '../../../test/fileScripts';
 import type { Cell } from '../cells';
+import { exampleScript } from '../examples';
+import { buildTable } from '../table';
 import harness from './harness.py?raw';
 import { runJavaScript, runPython, type Job, type RunnerResult } from './runner';
 
@@ -21,6 +23,23 @@ const job = (over: Partial<Job> = {}): Job => ({
 
 const bodies = (r: RunnerResult) => r.items.map((i) => i.body);
 
+// Every example must work as it is, also for column names that need quoting.
+const exampleTable = buildTable([
+  { row: 1, cells: ['e"mail\\', 'from', 'day', 'hours', '{x}'] },
+  {
+    row: 2,
+    cells: [
+      'ana@example.test',
+      { kind: 'time', iso: '08:00:00' },
+      { kind: 'datetime', iso: '2026-11-16T00:00:00' },
+      { kind: 'duration', seconds: 95_400 },
+      { kind: 'integer', digits: '12345678901234567890' },
+    ],
+  },
+  { row: 3, cells: ['', { kind: 'time', iso: '08:00:00' }, null, null, 1] },
+]);
+const exampleJob = { columns: exampleTable.columns, rows: exampleTable.rows };
+
 describe('Python', () => {
   let python: unknown;
   beforeAll(async () => {
@@ -28,6 +47,20 @@ describe('Python', () => {
   }, 60_000);
   const run = (source: string, over: Partial<Job> = {}) =>
     runPython(python, harness, job(over), source);
+
+  it.each(['rows', 'all'] as const)('example: %s', async (shape) => {
+    const r = await run(exampleScript('python', shape, exampleTable), exampleJob);
+    const body =
+      '{"e\\"mail\\\\":"ana@example.test","from":"08:00","day":"2026-11-16","hours":"1 day, 2:30:00","{x}":12345678901234567890}';
+    expect(r.error).toBeUndefined();
+    expect(bodies(r)).toEqual([shape === 'rows' ? body : `[${body}]`]);
+    expect(r.skipped).toEqual([{ label: 'row 3', reason: 'the first column is empty' }]);
+    // Without a file there are no columns to use yet, but the example is still valid.
+    expect(
+      (await run(exampleScript('python', shape, null), { columns: ['email', 'name'], rows: [] }))
+        .error,
+    ).toBeUndefined();
+  });
 
   it('runs a script that groups rows into one body', async () => {
     const at = (iso: string): Cell => ({ kind: 'time', iso });
@@ -267,6 +300,15 @@ describe('Python', () => {
 });
 
 describe('JavaScript', () => {
+  it.each(['rows', 'all'] as const)('example: %s', async (shape) => {
+    const r = await run(exampleScript('javascript', shape, exampleTable), exampleJob);
+    const body =
+      '{"e\\"mail\\\\":"ana@example.test","from":"08:00:00","day":"2026-11-16","hours":"26:30:00","{x}":"12345678901234567890"}';
+    expect(r.error).toBeUndefined();
+    expect(bodies(r)).toEqual([shape === 'rows' ? body : `[${body}]`]);
+    expect(r.skipped).toEqual([{ label: 'row 3', reason: 'the first column is empty' }]);
+  });
+
   const run = (source: string, over: Partial<Job> = {}) =>
     runJavaScript(job(over), source, (text) => `data:text/javascript,${encodeURIComponent(text)}`);
 

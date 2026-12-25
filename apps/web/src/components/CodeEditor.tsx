@@ -7,10 +7,22 @@ export interface EditorMarker {
   message: string;
 }
 
+export interface Completion {
+  name: string;
+  /** Text to insert when it is not the name, with ${1:placeholders}. */
+  snippet?: string;
+  doc: string;
+}
+
+/** Suggestions by the text before the cursor. */
+export type Completions = Record<string, readonly Completion[]>;
+
 export interface CodeEditorProps {
   value: string;
   onChange: (value: string) => void;
-  language?: 'javascript' | 'json';
+  language?: 'javascript' | 'json' | 'python';
+  /** Suggestions after a prefix such as "ctx."; the default is for hook scripts. */
+  completions?: Completions;
   readOnly?: boolean;
   /** Problems to underline (line and column are 1-based). */
   markers?: readonly EditorMarker[];

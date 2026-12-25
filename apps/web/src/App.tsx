@@ -16,6 +16,7 @@ export function AppRoutes() {
         <Route index element={<WorkspaceHome />} />
         <Route path="r/:requestId" element={<RequestPage mode="edit" />} />
         <Route path="r/:requestId/load" element={<RequestPage mode="load" />} />
+        <Route path="r/:requestId/file" element={<RequestPage mode="file" />} />
         <Route path="runs" element={<RunsPage />} />
         <Route path="runs/:runId" element={<RunPage />} />
         <Route path="flows" element={<FlowsPage />} />

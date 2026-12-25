@@ -4,7 +4,7 @@ import jsonWorker from 'monaco-editor/language/json/json.worker?worker';
 import tsWorker from 'monaco-editor/language/typescript/ts.worker?worker';
 import { useEffect, useRef } from 'react';
 import { COMPLETIONS, CTX_DTS } from '../features/scripts/ctxTypes';
-import type { CodeEditorProps } from './CodeEditor';
+import type { CodeEditorProps, Completions } from './CodeEditor';
 
 // Monaco runs its language services in web workers bundled by Vite (no CDN,
 // so the app works offline and in air-gapped installs).
@@ -18,10 +18,18 @@ self.MonacoEnvironment = {
 
 let configured = false;
 
+/** What each open editor suggests. */
+const completionsOf = new WeakMap<monaco.editor.ITextModel, Completions>();
+
 /** One-time language setup: ctx typings, diagnostics and completions for hook scripts. */
 function configure() {
   if (configured) return;
   configured = true;
+  // The app uses Ctrl/⌘+Enter to send and to run; Monaco would insert a line and keep the key.
+  monaco.editor.addKeybindingRule({
+    keybinding: monaco.KeyMod.CtrlCmd | monaco.KeyCode.Enter,
+    command: '-editor.action.insertLineAfter',
+  });
   const js = monaco.typescript.javascriptDefaults;
   js.setCompilerOptions({
     allowJs: true,
@@ -34,11 +42,13 @@ function configure() {
   js.setDiagnosticsOptions({ noSemanticValidation: true, noSyntaxValidation: false });
   js.addExtraLib(CTX_DTS, 'ts:aat-ctx.d.ts');
 
-  monaco.languages.registerCompletionItemProvider('javascript', {
+  monaco.languages.registerCompletionItemProvider(['javascript', 'python'], {
     triggerCharacters: ['.'],
     provideCompletionItems(model, position) {
       const before = model.getLineContent(position.lineNumber).slice(0, position.column - 1);
-      const entry = Object.entries(COMPLETIONS).find(([prefix]) => before.endsWith(prefix));
+      const entry = Object.entries(completionsOf.get(model) ?? {}).find(([prefix]) =>
+        before.endsWith(prefix),
+      );
       if (!entry) return { suggestions: [] };
       const range = {
         startLineNumber: position.lineNumber,
@@ -71,6 +81,7 @@ export default function MonacoEditor({
   value,
   onChange,
   language = 'javascript',
+  completions = COMPLETIONS,
   readOnly = false,
   markers = [],
   label,
@@ -79,16 +90,18 @@ export default function MonacoEditor({
   const host = useRef<HTMLDivElement>(null);
   const editor = useRef<monaco.editor.IStandaloneCodeEditor | null>(null);
   const onChangeRef = useRef(onChange);
-  const initial = useRef(value);
+  const latest = useRef(value);
 
   useEffect(() => {
     onChangeRef.current = onChange;
+    latest.current = value;
   });
 
   useEffect(() => {
     configure();
     if (!host.current) return;
-    const model = monaco.editor.createModel(initial.current, language);
+    const model = monaco.editor.createModel(latest.current, language);
+    completionsOf.set(model, completions);
     const ed = monaco.editor.create(host.current, {
       model,
       theme: isDark() ? 'vs-dark' : 'vs',
@@ -96,7 +109,7 @@ export default function MonacoEditor({
       minimap: { enabled: false },
       scrollBeyondLastLine: false,
       automaticLayout: true,
-      tabSize: 2,
+      tabSize: language === 'python' ? 4 : 2,
       fontSize: 13,
       lineNumbers: 'on',
       renderLineHighlight: 'line',
