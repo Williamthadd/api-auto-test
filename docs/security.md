@@ -120,6 +120,20 @@ targets. Treat layer 2 for WebSockets as unverified until a test shows it.
 | Stored results hold no credentials: workspace secrets, acquired tokens, and token-like fields, headers, cookies and parameters are masked in bodies, URLs, received values and script logs | `k6/engine/mask.js`, `TestFlowKeepsCredentialsOutOfResults` |
 | The UI asks before a run with steps that may change data, and says "not sent" only when that is certain. This guards against slips and is not access control: an editor can start any flow through the API | `ConfirmRun.tsx`, D108, D109 |
 
+## Implemented (bodies from a file)
+
+| Control | Where |
+| --- | --- |
+| A file script runs in a worker inside a sandboxed frame without an origin, under a policy that forbids every connection. In Chrome, 15 ways out were tried and blocked: fetch, XHR, WebSocket, EventSource, beacon, remote and data imports, `importScripts`, nested workers, WebRTC, IndexedDB, Cache storage, the page itself | `sandbox/runScript.ts`, D111 |
+| The runner and the Python harness are fixed files. They get the script and the rows as data; rows never become code, and the script runs only as its own module | `sandbox/runner.js`, `sandbox/harness.py`, `runner.test.ts` |
+| The API stores the script and never runs it; runs and their snapshots leave it out | `service.buildRequestSnapshot`, `TestLiteralBodyIsNotResolved` |
+| Text from a file is never a template: `{{secret}}` in a cell stays text | `literalBody`, `TestLiteralBodyIsNotResolved` |
+| The file reader limits the file, the unpacked size, rows and cells, and has no support for XML document types, so entities cannot expand | `xlsx.ts`, `xml.ts`, `table.ts` |
+| The file stays in the browser. The bodies made from it are stored with their runs, like the body of any Send | D110, D115 |
+
+The sandbox was tested in Chrome only. It relies on standard features (`sandbox`, CSP), but other browsers
+have not been checked.
+
 ## Planned, by phase
 
 | Requirement | Phase |
@@ -147,6 +161,7 @@ worker (Redis carries ids only; the worker re-reads MySQL and re-checks scripts)
 | SSRF through the request URL, a token URL, a login URL, a redirect or a hook | Guard before queueing (layer 1), `--blacklist-ip` at connect time (layer 2, verified for HTTP), allowlist in production, engine-side host check for hooks | Layer 2 unverified for WebSocket |
 | Secret or token exfiltration through output | Redaction of stored values (plain, URL, base64, Basic), engine masking of acquired credentials, scrubbing of acquisition responses, write-only secrets | Implemented and tested |
 | A user script reads files or loads code | Import allowlist (parser), `open()` and `require()` removed at run time, no remote modules | Implemented; the k6 process still runs as the worker user |
+| A saved file script attacks the member who runs it | Sealed frame and worker without origin or network (D111); every body is shown before it is sent | Implemented; tested in Chrome |
 | Quota abuse (VUs, duration, concurrency, runs per day) | Checked under a row lock; rejected with the limit named; kill switch | Implemented |
 | Credential stuffing through login flows | One retry per second per VU on a failed login; a bad login fails the run at setup | Implemented |
 | Cross-workspace access | Every query filters by workspace; non-members get 404; tested | Implemented |

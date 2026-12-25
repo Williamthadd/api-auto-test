@@ -167,7 +167,7 @@ audit_logs (workspace_id is optional)
 | `workspace_quotas` | Peak VUs, duration, concurrent runs, runs per day |
 | `target_allowlist` | Hosts a workspace may test, with verification state |
 | `secrets` | AES-256-GCM ciphertext with `key_version` |
-| `collections`, `requests` | Folder tree and request definitions |
+| `collections`, `requests` | Folder tree and request definitions, with their hook and file scripts |
 | `environments`, `environment_variables` | Variables; secret values point to `secrets` |
 | `auth_profiles`, `auth_profile_secrets` | Reusable auth configuration and its secrets |
 | `datasets`, `dataset_contents` | CSV or JSON test data, stored encrypted |
@@ -251,6 +251,14 @@ PDFs inline and offers other files for download (D92).
 Dry runs and auth profile tests reuse this path. A dry run resolves the request and runs the hooks
 without sending the request.
 
+**Bodies from a file.** The browser does the work, and the server only sees ordinary Sends (D110–D115):
+
+```
+.xlsx / .csv → reader (features/file-body) → rows
+  → sandboxed frame → worker → transform(rows, ctx) in Python (Pyodide) or JavaScript
+  → JSON bodies, checked and shown → POST /requests/:id/send per body, with literalBody: true
+```
+
 ### 6.5 Flow runs (automation tests)
 
 ```
@@ -311,10 +319,11 @@ into JavaScript. Secrets are read from `__ENV` using names listed in the config.
 | Live data | `api/stream.ts` and `features/runs/useRunStream.ts` |
 | Editors | Monaco, bundled and lazy-loaded |
 | Automation canvas | React Flow, lazy-loaded; it draws the draft kept in the store (D107) |
+| File scripts | Pyodide or JavaScript in a sealed worker, lazy-loaded; the session lives in `features/file-body/session.ts`, so sending goes on in another tab |
 | Secrets | Write-only in forms; the server returns `hasValue` and never the value |
 
 Feature folders: `shell`, `collections`, `requests`, `environments`, `auth-profiles`, `datasets`,
-`scripts`, `load`, `flows`, `runs`, `workspace`, `health`.
+`scripts`, `load`, `flows`, `file-body`, `runs`, `workspace`, `health`.
 
 In development Vite proxies `/api` to the API server, so the browser sees one origin.
 
@@ -331,6 +340,7 @@ Full threat model: [security.md](security.md).
 | Secrets in use | Decrypted just before spawn; reach k6 only as `AAT_SECRET_*` environment variables; k6's environment is built from scratch |
 | Secret leakage | The worker masks known values and their encodings; the engine masks credentials acquired at run time |
 | User scripts | Parsed with an import allowlist, written to an isolated directory, no `open()` or `require()`, wall-clock timeout |
+| File scripts | Run only in the browser of the person who starts them, in a frame without an origin or network (D111) |
 | Input limits | Script, body, dataset, WebSocket payload and debug response sizes; per-user rate limit |
 | Web hygiene | Exact-origin CORS, WebSocket origin check, secure headers, parameterized queries, no multi-statement connections |
 | Audit | Run start and abort, secret changes, allowlist changes, written in the same transaction as the change |

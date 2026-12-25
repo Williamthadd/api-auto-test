@@ -1,7 +1,7 @@
 # CLAUDE.md — Bichon Test
 
 Self-hostable web app to design API requests (REST, GraphQL, WebSocket) Postman-style, connect them into
-automation tests (flows) and run load / stress / spike / soak tests against them with **k6**. Full spec: [docs/PROMPT.md](docs/PROMPT.md).
+automation tests (flows), send bodies made from a spreadsheet, and run load / stress / spike / soak tests against them with **k6**. Full spec: [docs/PROMPT.md](docs/PROMPT.md).
 Work proceeds in the phases of PROMPT.md §10; after each phase: tests + lint green, summary, commit, stop.
 
 ## Stack
@@ -10,7 +10,8 @@ Work proceeds in the phases of PROMPT.md §10; after each phase: tests + lint gr
   for all queries, Redis (go-redis v9) for queue + pub/sub, `log/slog`, golang-migrate
   (migrations embedded in the binaries).
 - **Frontend** (`apps/web`): React 19 + TypeScript 6.0 (strict) + Vite 8, Tailwind CSS 4,
-  Zustand, TanStack Query; Vitest + Testing Library. Recharts for charts, Monaco for scripts, React Flow for the automation canvas.
+  Zustand, TanStack Query; Vitest + Testing Library. Recharts for charts, Monaco for scripts, React Flow for the automation canvas,
+  Pyodide for Python file scripts, fflate for reading .xlsx.
 - **Engine**: k6 binary spawned by the worker (local runner behind a `Runner` interface; Docker/K8s later).
 - **Dev infra**: docker compose (`deploy/docker-compose.yml`): MySQL, Redis, testbed.
 
@@ -46,7 +47,7 @@ apps/api/            Go module github.com/williamthadd/api-auto-test/apps/api
   sqlc.yaml          sqlc config (schema = migrations/)
 apps/web/src/        api/ (fetch client, types mirroring the Go JSON, parse guards, typed endpoints, query keys)
                      components/ (ui primitives, Menu), lib/ (tree math, template tokenizer, formatting)
-                     features/ (shell, collections, requests, environments, auth-profiles, load, flows, runs, workspace)
+                     features/ (shell, collections, requests, environments, auth-profiles, load, flows, file-body, runs, workspace)
                      store/ (theme, workspace-ui), test/ (routeFetch/renderApp, FakeSocket, flowPage helpers)
 k6/engine/           fixed k6 engine scripts (phase 2)
 testbed/             Go module: local target server for integration tests (stdlib net/http)
@@ -129,6 +130,10 @@ MySQL 3307, Redis 6390. Vite proxies `/api` → API, so the browser sees one ori
   step. The order of boxes is computed in Go (`domain/flow.go`) and TypeScript (`features/flows/flowGraph.ts`);
   change both together, they share test cases. Passed values are data, set after templates are resolved. `httpStatus`
   null means nothing was sent, 0 means no response: never report the second as the first.
+- **Bodies from a file** (`features/file-body`; D110–D115): everything happens in the browser, and the API sees normal Sends with
+  `literalBody: true`. `sandbox/runner.js` and `harness.py` are fixed code loaded as text (`?raw`): the script and rows arrive as data,
+  and the frame's policy (`runScript.ts`) must never allow a connection. Cells follow openpyxl. jsdom cannot run the sandbox:
+  `runner.test.ts` tests the runner with real Pyodide in Node; check changes to the sandbox itself in a browser.
 - **Config**: env vars only (see `.env.example`); add new vars to `.env.example` and `config.go`
   validation together. Required connection strings have no defaults.
 - **Docs**: record non-obvious choices in `docs/decisions.md`; keep this file and README accurate.
@@ -143,6 +148,8 @@ MySQL 3307, Redis 6390. Vite proxies `/api` → API, so the browser sees one ori
    never silently trim, and name the limit hit. `RUNS_DISABLED` kill-switch.
 4. **User scripts** run only inside k6, in an isolated per-run temp dir, with wall-clock timeout,
    resource limits, non-root. The engine is fixed code; user input is never string-interpolated into JS.
+   One exception (D110): file scripts run in the browser of the person who starts them, in a sealed frame
+   without origin or network. The server stores them and never runs them.
 5. **Secrets**: AES-256-GCM at rest (`APP_ENCRYPTION_KEY`, `key_version`); passed to k6 **only** as
    `AAT_SECRET_*` env vars; never on disk, in `config.json`, snapshots, logs, `runs`, or API responses
    (write-only, `hasValue: true`); mask known secret values in captured k6 output.

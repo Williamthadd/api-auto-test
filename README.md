@@ -1,8 +1,8 @@
 # Bichon Test
 
 Design API requests Postman-style (REST, GraphQL, WebSocket), connect them into **automation tests** that
-run in order and pass values along, and run **load, stress, spike and soak tests** against them with
-[k6](https://k6.io). Self-hostable: a Go API and worker, a React UI,
+run in order and pass values along, **send the rows of a spreadsheet** as JSON bodies, and run **load,
+stress, spike and soak tests** against them with [k6](https://k6.io). Self-hostable: a Go API and worker, a React UI,
 MySQL and Redis.
 
 > Status: **phase 8 (hardening and docs)**. All phases of [docs/PROMPT.md](docs/PROMPT.md) §10 have
@@ -127,6 +127,49 @@ any unsaved changes, as a bash command, with a **Copy** button. `{{variables}}` 
 written, so the command can be pasted into another request here (see above) or run elsewhere
 after replacing them. Credentials from an auth profile are not included: its secrets never leave
 the server, and the dialog says so. WebSocket requests cannot be copied.
+
+### Send data from a spreadsheet
+
+A POST or PUT request can take its body from an Excel (`.xlsx`) or CSV file. A script of yours, in Python
+or JavaScript, turns the rows into JSON; each item it returns is sent as one request. Open the request and
+press **From file** at the top.
+
+1. **File.** Choose the file or drop it on the page. Pick the sheet, and the header row if it is not the
+   first one. The table shows what the script will get.
+2. **Script.** Write `transform(rows, ctx)`, or start from an example made for your columns. **Generate
+   requests** (Ctrl/⌘+Enter) runs it. Nothing is sent yet.
+3. **Requests.** Look at the JSON of each request, then send them all or one by one.
+
+```python
+def transform(rows, ctx):
+    items = []
+    for row in rows:
+        if not row["email"]:
+            ctx.skip(f"row {row['_row']}", "no email")   # shown in the list of skipped rows
+            continue
+        items.append({"label": row["email"], "body": {"email": row["email"], "date": row["date"].date().isoformat()}})
+    return items          # one request per item; [] sends nothing
+```
+
+- **`rows`** has one dict (JavaScript: object) per row, with the column names as keys, and `_row`, the row
+  number in the spreadsheet. In Python, Excel cells have the types that openpyxl gives: a date is a
+  `datetime`, a time is a `time`, an empty cell is `None`. In JavaScript, dates and times are text
+  (`2026-11-16`, `08:00:00`). In a CSV file every cell is text.
+- **One request with all rows:** return one item whose `body` is a list.
+- **What is sent:** the URL, parameters, headers, auth and checks of the request, with the new body.
+  `{{…}}` in the file stays text, so a cell can never pull in a secret.
+- **Before many requests are sent**, a dialog shows the real address and the environment. They go one after
+  another, and stop at the first failure unless you change that. **Send the remaining …** continues; what
+  the server accepted is not sent again, also after you generate the requests again. A request that got no
+  answer may have arrived, so it is only sent again when you choose it.
+- **Privacy:** the file and the script stay in your browser. The script cannot reach the network, your
+  files or this app. The JSON bodies are sent through the API server and, like every Send, kept in the run
+  history. The script is saved with the request (press **Save**); the file is not.
+- **Limits:** 10 MB, 50,000 rows and 1,000 requests per file, 60 seconds for the script, and 1 MB per
+  body (`MAX_STORED_BODY_BYTES`).
+
+Not possible: packages outside Python's standard library, such as pandas; the old `.xls` format and
+workbooks with a password; and PATCH.
 
 ### Request tabs
 

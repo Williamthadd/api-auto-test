@@ -693,3 +693,40 @@ access control, and the API does not ask.
 **D109. "Not sent" is said only when it is certain.** `httpStatus` is null when the engine stopped before
 sending, and 0 when no response came. A step cut off by Stop, a time limit or a lost worker counts as the
 latter, and its message says that the request may have been sent: whoever repeats a POST needs to know.
+
+**D110. File scripts run in the user's browser, not on the server.** They turn the rows of a spreadsheet
+into request bodies, and users want to write them in Python, which k6 cannot run. Running them on the server
+would need a container per script and would bring the user's file there. In the browser a script can only
+affect the person who starts it, and the file never leaves the computer. This is the one exception to "user
+scripts run only inside k6"; the API stores the script as text and never runs it.
+
+**D111. A file script gets a sealed place, because a colleague may have written it.** Scripts are saved with
+the request, so an editor could write one that another member runs. It runs in a worker inside an
+`<iframe sandbox="allow-scripts">`: no origin, so no cookies, storage or access to the app, and a Content
+Security Policy without any connection. The worker cannot download anything, so the app hands Pyodide's files
+over as data. Removing the frame stops a script at any point; there is a limit of 60 seconds. The result is
+treated as untrusted: its shape is checked and every body must parse as JSON. (A module worker cannot be
+started from a blob in a frame without an origin, so a classic worker imports the fixed runner.)
+
+**D112. Python is Pyodide, the standard library only.** It is CPython compiled to WebAssembly, so dates,
+f-strings and `json` behave as on a laptop. It is served from the app's own files (12 MB, loaded on the first
+run of a Python script), so it works offline. pandas and openpyxl are left out: they would add tens of
+megabytes, and the rows are already read.
+
+**D113. The file reader is our own, and follows openpyxl.** Scripts are often written against openpyxl, so a
+date cell is a `datetime`, a time-only cell a `time`, and `_row` is the number in the spreadsheet. The reader
+was compared with openpyxl on 1,756 cells in 26 number formats; it differs only for impossible dates (before
+1900 or after 9999), which stay numbers with a notice. It needs one small dependency (`fflate`, to unzip).
+CSV cells stay text, as with `csv.DictReader`: guessing types would turn the id `007` into 7. Anything the
+reader decides that could surprise is shown as a notice: hidden rows, merged cells, formulas without a saved
+result, renamed columns.
+
+**D114. Bodies made from a file are sent literally** (`literalBody` on Send). Otherwise a cell with
+`{{apiKey}}` would be replaced by the secret and sent to the target. The URL, headers and auth still use the
+environment. Python's JSON text is sent as it is, so 64-bit ids and the order of the fields are kept.
+
+**D115. The browser sends the bodies one by one, through the normal Send.** Auth, target guard, allowlist,
+checks, masking and history then need nothing new. The view separates "could not send" from "no answer"
+(D109): the first is safe to repeat, the second is left out of "Send the remaining". A body that the server
+accepted is remembered per address and environment until the tab is closed, so generating again after a fix
+does not send it twice. Sending stops when the page is closed, and the page warns about that.

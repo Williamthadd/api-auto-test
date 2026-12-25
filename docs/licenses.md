@@ -39,5 +39,7 @@ The project's own license has not been chosen yet. That is the repository owner'
 | Recharts | MIT | live charts |
 | Monaco editor (monaco-editor) | MIT | script editor (bundled, no CDN) |
 | React Flow (@xyflow/react) | MIT | automation canvas |
+| Pyodide (includes CPython, PSF-2.0) | MPL-2.0 | Python file scripts in the browser; unmodified files from the npm package |
+| fflate | MIT | unzipping .xlsx files in the browser |
 | esbuild (Go package `github.com/evanw/esbuild`) | MIT | parsing hooks scripts before they run |
 | coder/websocket | ISC | API and testbed WebSocket support |
