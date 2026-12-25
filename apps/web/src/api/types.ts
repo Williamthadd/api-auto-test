@@ -104,6 +104,15 @@ export interface RequestSpec {
   authMode: AuthMode;
   authProfileId: number | null;
   hooksScript: string | null;
+  /** Turns the rows of a file into request bodies. It runs in the browser only. */
+  fileScript: FileScript | null;
+}
+
+export type FileScriptLanguage = 'python' | 'javascript';
+
+export interface FileScript {
+  language: FileScriptLanguage;
+  source: string;
 }
 
 export interface WSMatch {
@@ -562,6 +571,8 @@ export interface DatasetUse {
 export interface SendInput extends DatasetUse {
   environmentId?: number | null;
   request?: RequestSpec;
+  /** Sends the body exactly as given: {{…}} in it stays text. */
+  literalBody?: boolean;
 }
 
 export interface Dataset {

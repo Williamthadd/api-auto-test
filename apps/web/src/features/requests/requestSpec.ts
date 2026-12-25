@@ -32,6 +32,7 @@ export function newRequestSpec(name: string): RequestSpec {
     authMode: 'inherit',
     authProfileId: null,
     hooksScript: null,
+    fileScript: null,
   };
 }
 
@@ -59,6 +60,7 @@ export function specOf(r: StoredRequest): RequestSpec {
     authMode: r.authMode,
     authProfileId: r.authProfileId ?? null,
     hooksScript: r.hooksScript ?? null,
+    fileScript: r.fileScript ?? null,
   };
 }
 

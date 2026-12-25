@@ -40,6 +40,11 @@ export default defineConfig([
     extends: [js.configs.recommended],
     languageOptions: { globals: globals.node },
   },
+  {
+    // Runs in the sealed worker of file scripts, not in Node.
+    files: ['src/**/*.js'],
+    languageOptions: { globals: globals.worker },
+  },
   // Must stay last: turns off rules that conflict with Prettier.
   prettier,
 ]);
