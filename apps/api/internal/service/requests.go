@@ -150,6 +150,49 @@ func (s *Service) prepareRequest(ctx context.Context, q *repository.Queries, a d
 	return encodeRequest(*spec)
 }
 
+func requireCollection(ctx context.Context, q *repository.Queries, wsID, id uint64) error {
+	if _, err := q.GetCollection(ctx, repository.GetCollectionParams{ID: id, WorkspaceID: wsID}); err != nil {
+		if repository.IsNotFound(err) {
+			return domain.Invalid("collectionId", "collection not found in this workspace")
+		}
+		return fmt.Errorf("check collection: %w", err)
+	}
+	return nil
+}
+
+// insertRequest stores a prepared request at the end of a collection of the workspace.
+func insertRequest(ctx context.Context, q *repository.Queries, collectionID uint64, spec domain.RequestSpec, c requestColumns) (uint64, error) {
+	next, err := q.NextRequestSortOrder(ctx, collectionID)
+	if err != nil {
+		return 0, fmt.Errorf("next sort order: %w", err)
+	}
+	res, err := q.CreateRequest(ctx, repository.CreateRequestParams{
+		CollectionID: collectionID, Name: spec.Name, Protocol: c.protocol, Method: c.method, Url: spec.URL,
+		QueryParams: c.query, Headers: c.headers, Cookies: c.cookies, BodyType: c.bodyType, Body: c.body,
+		GraphqlQuery: c.gqlQuery, GraphqlVariables: c.gqlVars, GraphqlOperationName: c.gqlOp,
+		WsConfig: c.ws, Checks: c.checks, Settings: c.settings, InsecureSkipTls: spec.InsecureSkipTLS,
+		AuthMode: c.authMode, AuthProfileID: c.authProfileID, HooksScript: c.hooks, FileScript: c.fileScript,
+		SortOrder: int32(next), //nolint:gosec // small
+	})
+	if err != nil {
+		return 0, fmt.Errorf("create request: %w", err)
+	}
+	return repository.LastInsertID(res)
+}
+
+// replaceRequest overwrites a request of the actor's workspace with a prepared one.
+func replaceRequest(ctx context.Context, q *repository.Queries, a domain.Actor, id uint64, spec domain.RequestSpec, c requestColumns) error {
+	n, err := q.UpdateRequest(ctx, repository.UpdateRequestParams{
+		Name: spec.Name, Protocol: c.protocol, Method: c.method, Url: spec.URL,
+		QueryParams: c.query, Headers: c.headers, Cookies: c.cookies, BodyType: c.bodyType, Body: c.body,
+		GraphqlQuery: c.gqlQuery, GraphqlVariables: c.gqlVars, GraphqlOperationName: c.gqlOp,
+		WsConfig: c.ws, Checks: c.checks, Settings: c.settings, InsecureSkipTls: spec.InsecureSkipTLS,
+		AuthMode: c.authMode, AuthProfileID: c.authProfileID, HooksScript: c.hooks, FileScript: c.fileScript,
+		ID: id, WorkspaceID: a.WorkspaceID,
+	})
+	return affected(n, err, "request")
+}
+
 // GetRequest returns a full request definition.
 func (s *Service) GetRequest(ctx context.Context, a domain.Actor, id uint64) (domain.Request, error) {
 	row, err := s.store.GetRequest(ctx, repository.GetRequestParams{ID: id, WorkspaceID: a.WorkspaceID})
@@ -166,32 +209,14 @@ func (s *Service) CreateRequest(ctx context.Context, a domain.Actor, collectionI
 	}
 	var id uint64
 	err := s.store.Tx(ctx, func(q *repository.Queries) error {
-		if _, err := q.GetCollection(ctx, repository.GetCollectionParams{ID: collectionID, WorkspaceID: a.WorkspaceID}); err != nil {
-			if repository.IsNotFound(err) {
-				return domain.Invalid("collectionId", "collection not found in this workspace")
-			}
-			return fmt.Errorf("check collection: %w", err)
+		if err := requireCollection(ctx, q, a.WorkspaceID, collectionID); err != nil {
+			return err
 		}
 		c, err := s.prepareRequest(ctx, q, a, &spec)
 		if err != nil {
 			return err
 		}
-		next, err := q.NextRequestSortOrder(ctx, collectionID)
-		if err != nil {
-			return fmt.Errorf("next sort order: %w", err)
-		}
-		res, err := q.CreateRequest(ctx, repository.CreateRequestParams{
-			CollectionID: collectionID, Name: spec.Name, Protocol: c.protocol, Method: c.method, Url: spec.URL,
-			QueryParams: c.query, Headers: c.headers, Cookies: c.cookies, BodyType: c.bodyType, Body: c.body,
-			GraphqlQuery: c.gqlQuery, GraphqlVariables: c.gqlVars, GraphqlOperationName: c.gqlOp,
-			WsConfig: c.ws, Checks: c.checks, Settings: c.settings, InsecureSkipTls: spec.InsecureSkipTLS,
-			AuthMode: c.authMode, AuthProfileID: c.authProfileID, HooksScript: c.hooks, FileScript: c.fileScript,
-			SortOrder: int32(next), //nolint:gosec // small
-		})
-		if err != nil {
-			return fmt.Errorf("create request: %w", err)
-		}
-		id, err = repository.LastInsertID(res)
+		id, err = insertRequest(ctx, q, collectionID, spec, c)
 		return err
 	})
 	if err != nil {
@@ -210,15 +235,7 @@ func (s *Service) UpdateRequest(ctx context.Context, a domain.Actor, id uint64, 
 		if err != nil {
 			return err
 		}
-		n, err := q.UpdateRequest(ctx, repository.UpdateRequestParams{
-			Name: spec.Name, Protocol: c.protocol, Method: c.method, Url: spec.URL,
-			QueryParams: c.query, Headers: c.headers, Cookies: c.cookies, BodyType: c.bodyType, Body: c.body,
-			GraphqlQuery: c.gqlQuery, GraphqlVariables: c.gqlVars, GraphqlOperationName: c.gqlOp,
-			WsConfig: c.ws, Checks: c.checks, Settings: c.settings, InsecureSkipTls: spec.InsecureSkipTLS,
-			AuthMode: c.authMode, AuthProfileID: c.authProfileID, HooksScript: c.hooks, FileScript: c.fileScript,
-			ID: id, WorkspaceID: a.WorkspaceID,
-		})
-		return affected(n, err, "request")
+		return replaceRequest(ctx, q, a, id, spec, c)
 	})
 	if err != nil {
 		return domain.Request{}, err
@@ -244,11 +261,8 @@ func (s *Service) MoveRequest(ctx context.Context, a domain.Actor, id uint64, mv
 		if _, err := q.GetRequest(ctx, repository.GetRequestParams{ID: id, WorkspaceID: a.WorkspaceID}); err != nil {
 			return lookup(err, "request")
 		}
-		if _, err := q.GetCollection(ctx, repository.GetCollectionParams{ID: mv.CollectionID, WorkspaceID: a.WorkspaceID}); err != nil {
-			if repository.IsNotFound(err) {
-				return domain.Invalid("collectionId", "collection not found in this workspace")
-			}
-			return fmt.Errorf("check collection: %w", err)
+		if err := requireCollection(ctx, q, a.WorkspaceID, mv.CollectionID); err != nil {
+			return err
 		}
 		all, err := q.ListRequestSummaries(ctx, a.WorkspaceID)
 		if err != nil {

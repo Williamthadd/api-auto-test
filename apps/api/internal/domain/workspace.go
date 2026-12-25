@@ -126,4 +126,9 @@ const (
 	AuditAuthProfileDelete = "auth_profile.delete"
 	AuditDatasetUpload     = "dataset.upload"
 	AuditDatasetDelete     = "dataset.delete"
+	// Changes made by an AI through the MCP server.
+	AuditMCPCollectionCreate = "mcp.collection.create"
+	AuditMCPRequestCreate    = "mcp.request.create"
+	AuditMCPRequestUpdate    = "mcp.request.update"
+	AuditMCPRequestDelete    = "mcp.request.delete"
 )

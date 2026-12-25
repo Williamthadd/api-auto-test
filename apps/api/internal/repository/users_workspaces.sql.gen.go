@@ -255,6 +255,18 @@ func (q *Queries) ListWorkspacesForUser(ctx context.Context, userID uint64) ([]L
 	return items, nil
 }
 
+const lockWorkspace = `-- name: LockWorkspace :one
+SELECT id FROM workspaces WHERE id = ? FOR UPDATE
+`
+
+// Serializes changes that first look at everything in the workspace.
+func (q *Queries) LockWorkspace(ctx context.Context, id uint64) (uint64, error) {
+	row := q.db.QueryRowContext(ctx, lockWorkspace, id)
+	var id_2 uint64
+	err := row.Scan(&id_2)
+	return id_2, err
+}
+
 const removeMember = `-- name: RemoveMember :execrows
 DELETE FROM workspace_members WHERE workspace_id = ? AND user_id = ?
 `

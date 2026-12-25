@@ -7,6 +7,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/williamthadd/api-auto-test/apps/api/internal/domain"
+	"github.com/williamthadd/api-auto-test/apps/api/internal/mcpserver"
 )
 
 const (
@@ -56,6 +57,14 @@ func (h *api) workspace(c *gin.Context) {
 	}
 	c.Set(ctxKeyActor, actor)
 	c.Next()
+}
+
+// mcp passes the authenticated user on to the MCP handler.
+func (h *api) mcp(handler http.Handler) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		ctx := mcpserver.WithCaller(c.Request.Context(), mcpserver.Caller{User: userFrom(c), IP: c.ClientIP()})
+		handler.ServeHTTP(c.Writer, c.Request.WithContext(ctx))
+	}
 }
 
 // requireAdmin restricts a route group to administrators.

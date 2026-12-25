@@ -56,3 +56,7 @@ DELETE FROM workspace_members WHERE workspace_id = ? AND user_id = ?;
 
 -- name: CountOwners :one
 SELECT COUNT(*) FROM workspace_members WHERE workspace_id = ? AND role = 'owner';
+
+-- name: LockWorkspace :one
+-- Serializes changes that first look at everything in the workspace.
+SELECT id FROM workspaces WHERE id = ? FOR UPDATE;

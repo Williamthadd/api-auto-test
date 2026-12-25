@@ -36,7 +36,12 @@ export function useCanEdit(): boolean {
 }
 
 export function useTree(ws: number) {
-  return useQuery({ queryKey: qk.tree(ws), queryFn: () => fetchTree(ws) });
+  return useQuery({
+    queryKey: qk.tree(ws),
+    queryFn: () => fetchTree(ws),
+    // An AI may have added requests through the MCP server in the meantime.
+    refetchOnWindowFocus: 'always',
+  });
 }
 
 export function useEnvironments(ws: number) {

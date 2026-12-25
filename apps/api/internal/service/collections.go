@@ -180,41 +180,46 @@ func (s *Service) CreateCollection(ctx context.Context, a domain.Actor, parentID
 		return domain.Collection{}, err
 	}
 	var id uint64
-	err := s.store.Tx(ctx, func(q *repository.Queries) error {
-		if parentID != nil {
-			idx, err := loadCollectionIndex(ctx, q, a.WorkspaceID)
-			if err != nil {
-				return err
-			}
-			if _, ok := idx[*parentID]; !ok {
-				return domain.Invalid("parentId", "collection not found in this workspace")
-			}
-			if idx.depth(*parentID)+1 > domain.MaxCollectionDepth {
-				return domain.Invalid("parentId", "collections can be nested at most %d levels", domain.MaxCollectionDepth)
-			}
-		}
-		if err := requireAuthProfile(ctx, q, a.WorkspaceID, spec.AuthProfileID, "authProfileId"); err != nil {
-			return err
-		}
-		next, err := q.NextCollectionSortOrder(ctx, repository.NextCollectionSortOrderParams{WorkspaceID: a.WorkspaceID, ParentID: repository.NullID(parentID)})
-		if err != nil {
-			return fmt.Errorf("next sort order: %w", err)
-		}
-		res, err := q.CreateCollection(ctx, repository.CreateCollectionParams{
-			WorkspaceID: a.WorkspaceID, ParentID: repository.NullID(parentID), Name: spec.Name,
-			AuthProfileID: repository.NullID(spec.AuthProfileID), HooksScript: repository.NullString(spec.HooksScript),
-			SortOrder: int32(next), //nolint:gosec // sort orders are small
-		})
-		if err != nil {
-			return fmt.Errorf("create collection: %w", err)
-		}
-		id, err = repository.LastInsertID(res)
+	err := s.store.Tx(ctx, func(q *repository.Queries) (err error) {
+		id, err = insertCollection(ctx, q, a, parentID, spec)
 		return err
 	})
 	if err != nil {
 		return domain.Collection{}, err
 	}
 	return s.GetCollection(ctx, a, id)
+}
+
+// insertCollection stores a validated collection as the last one under parentID.
+func insertCollection(ctx context.Context, q *repository.Queries, a domain.Actor, parentID *uint64, spec domain.CollectionSpec) (uint64, error) {
+	if parentID != nil {
+		idx, err := loadCollectionIndex(ctx, q, a.WorkspaceID)
+		if err != nil {
+			return 0, err
+		}
+		if _, ok := idx[*parentID]; !ok {
+			return 0, domain.Invalid("parentId", "collection not found in this workspace")
+		}
+		if idx.depth(*parentID)+1 > domain.MaxCollectionDepth {
+			return 0, domain.Invalid("parentId", "collections can be nested at most %d levels", domain.MaxCollectionDepth)
+		}
+	}
+	if err := requireAuthProfile(ctx, q, a.WorkspaceID, spec.AuthProfileID, "authProfileId"); err != nil {
+		return 0, err
+	}
+	next, err := q.NextCollectionSortOrder(ctx, repository.NextCollectionSortOrderParams{WorkspaceID: a.WorkspaceID, ParentID: repository.NullID(parentID)})
+	if err != nil {
+		return 0, fmt.Errorf("next sort order: %w", err)
+	}
+	res, err := q.CreateCollection(ctx, repository.CreateCollectionParams{
+		WorkspaceID: a.WorkspaceID, ParentID: repository.NullID(parentID), Name: spec.Name,
+		AuthProfileID: repository.NullID(spec.AuthProfileID), HooksScript: repository.NullString(spec.HooksScript),
+		SortOrder: int32(next), //nolint:gosec // sort orders are small
+	})
+	if err != nil {
+		return 0, fmt.Errorf("create collection: %w", err)
+	}
+	return repository.LastInsertID(res)
 }
 
 // UpdateCollection replaces a collection's name, auth profile and hooks (editor).

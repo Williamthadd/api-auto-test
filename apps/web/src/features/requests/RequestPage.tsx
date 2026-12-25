@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router';
+import { ApiError } from '../../api/client';
 import { fetchRequest, sendRequest, updateRequest } from '../../api/endpoints';
 import { qk } from '../../api/queryKeys';
 import type { Protocol, RequestSpec, StoredRequest } from '../../api/types';
@@ -54,6 +55,7 @@ export function RequestPage({ mode }: { mode: Mode }) {
     queryKey: qk.request(ws, requestId),
     queryFn: () => fetchRequest(ws, requestId),
     enabled: Number.isFinite(requestId),
+    refetchOnWindowFocus: 'always',
   });
   const openTab = useWorkspaceUI((s) => s.openTab);
   const loaded = q.data !== undefined;
@@ -69,7 +71,9 @@ export function RequestPage({ mode }: { mode: Mode }) {
       </div>
     );
   }
-  if (q.error) return <ErrorAlert error={q.error} className="m-6" />;
+  // A refresh that failed for another reason keeps the request on the screen.
+  const deleted = q.error instanceof ApiError && q.error.status === 404;
+  if (q.data === undefined || deleted) return <ErrorAlert error={q.error} className="m-6" />;
   return <RequestWorkspace key={requestId} stored={q.data} mode={mode} />;
 }
 

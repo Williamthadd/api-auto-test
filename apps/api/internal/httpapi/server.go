@@ -13,6 +13,7 @@ import (
 
 	"github.com/williamthadd/api-auto-test/apps/api/internal/authn"
 	"github.com/williamthadd/api-auto-test/apps/api/internal/config"
+	"github.com/williamthadd/api-auto-test/apps/api/internal/mcpserver"
 	"github.com/williamthadd/api-auto-test/apps/api/internal/service"
 )
 
@@ -69,6 +70,12 @@ func NewRouter(d Deps) *gin.Engine {
 			limiter:   newUserLimiter(d.Config.RateLimitRPS, d.Config.RateLimitBurst),
 			wsOrigins: originHosts(d.Config.CORSAllowedOrigins)}
 		a.registerRoutes(v1)
+
+		// The MCP server for AI tools. It speaks its own protocol, so it has no version in the path.
+		mcp := a.mcp(mcpserver.Handler(d.Service, d.Logger, d.Config.MaxRequestBodyBytes))
+		for _, method := range []string{http.MethodPost, http.MethodGet, http.MethodDelete} {
+			r.Handle(method, "/api/mcp", a.authenticate, a.rateLimit, mcp)
+		}
 	}
 
 	r.NoRoute(func(c *gin.Context) {
