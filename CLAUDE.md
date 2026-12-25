@@ -1,7 +1,7 @@
 # CLAUDE.md — Bichon Test
 
-Self-hostable web app to design API requests (REST, GraphQL, WebSocket) Postman-style and run
-load / stress / spike / soak tests against them with **k6**. Full spec: [docs/PROMPT.md](docs/PROMPT.md).
+Self-hostable web app to design API requests (REST, GraphQL, WebSocket) Postman-style, connect them into
+automation tests (flows) and run load / stress / spike / soak tests against them with **k6**. Full spec: [docs/PROMPT.md](docs/PROMPT.md).
 Work proceeds in the phases of PROMPT.md §10; after each phase: tests + lint green, summary, commit, stop.
 
 ## Stack
@@ -10,7 +10,7 @@ Work proceeds in the phases of PROMPT.md §10; after each phase: tests + lint gr
   for all queries, Redis (go-redis v9) for queue + pub/sub, `log/slog`, golang-migrate
   (migrations embedded in the binaries).
 - **Frontend** (`apps/web`): React 19 + TypeScript 6.0 (strict) + Vite 8, Tailwind CSS 4,
-  Zustand, TanStack Query; Vitest + Testing Library. Recharts for charts; Monaco arrives with scripts (phase 5).
+  Zustand, TanStack Query; Vitest + Testing Library. Recharts for charts, Monaco for scripts, React Flow for the automation canvas.
 - **Engine**: k6 binary spawned by the worker (local runner behind a `Runner` interface; Docker/K8s later).
 - **Dev infra**: docker compose (`deploy/docker-compose.yml`): MySQL, Redis, testbed.
 
@@ -46,8 +46,8 @@ apps/api/            Go module github.com/williamthadd/api-auto-test/apps/api
   sqlc.yaml          sqlc config (schema = migrations/)
 apps/web/src/        api/ (fetch client, types mirroring the Go JSON, parse guards, typed endpoints, query keys)
                      components/ (ui primitives, Menu), lib/ (tree math, template tokenizer, formatting)
-                     features/ (shell, collections, requests, environments, auth-profiles, load, runs, workspace)
-                     store/ (theme, workspace-ui), test/ (routeFetch/renderApp helpers)
+                     features/ (shell, collections, requests, environments, auth-profiles, load, flows, runs, workspace)
+                     store/ (theme, workspace-ui), test/ (routeFetch/renderApp, FakeSocket, flowPage helpers)
 k6/engine/           fixed k6 engine scripts (phase 2)
 testbed/             Go module: local target server for integration tests (stdlib net/http)
 compose.yaml         the whole app in Docker (includes deploy/docker-compose.yml)
@@ -57,7 +57,8 @@ docs/                architecture.md, security.md, decisions.md, licenses.md, re
 ```
 
 k6/engine/: `main.js` (entry; never generated), `vars.js` `random.js` `jsonpath.js` `checks.js`
-`request.js` `tokens.js` `mask.js` (portable, Node-tested), `auth.js` `protocols/rest.js` `debug.js` (k6-only).
+`request.js` `tokens.js` `mask.js` `passing.js` (portable, Node-tested), `auth.js` `protocols/rest.js` `debug.js`
+(k6-only). `flow.js` is the entry of automation tests (k6-only).
 
 ## Commands
 
@@ -124,6 +125,10 @@ MySQL 3307, Redis 6390. Vite proxies `/api` → API, so the browser sees one ori
 - **Runs**: the runs table is the source of truth; the Redis queue carries ids only. Worker-facing
   service methods live in `service/runs_worker.go`. Everything captured from k6 passes through the
   run's `redact.Redactor` before it is stored, streamed or returned.
+- **Flows** (automation tests; D101–D109): a flow run is a run of kind `flow` with one `run_steps` row per
+  step. The order of boxes is computed in Go (`domain/flow.go`) and TypeScript (`features/flows/flowGraph.ts`);
+  change both together, they share test cases. Passed values are data, set after templates are resolved. `httpStatus`
+  null means nothing was sent, 0 means no response: never report the second as the first.
 - **Config**: env vars only (see `.env.example`); add new vars to `.env.example` and `config.go`
   validation together. Required connection strings have no defaults.
 - **Docs**: record non-obvious choices in `docs/decisions.md`; keep this file and README accurate.

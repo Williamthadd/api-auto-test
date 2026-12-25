@@ -154,8 +154,10 @@ users ──< workspace_members >── workspaces ──1:1── workspace_quo
        ▼
      runs ──1:1── run_summaries
        ├────────< run_metrics (per second)
-       └────────< run_logs
+       ├────────< run_logs
+       └────────< run_steps (flow runs)
 
+flows ──< runs (kept, with flow_id = NULL, when the flow is deleted)
 audit_logs (workspace_id is optional)
 ```
 
@@ -170,8 +172,10 @@ audit_logs (workspace_id is optional)
 | `auth_profiles`, `auth_profile_secrets` | Reusable auth configuration and its secrets |
 | `datasets`, `dataset_contents` | CSV or JSON test data, stored encrypted |
 | `load_profiles` | Saved load shapes and thresholds |
+| `flows` | Automation tests: boxes, lines and value mappings as one JSON definition |
 | `runs` | Status, templated request and load snapshots, heartbeat, runner reference |
 | `run_summaries`, `run_metrics`, `run_logs` | Results |
+| `run_steps` | State and masked request/response of every step of a flow run |
 | `audit_logs` | Run start and abort, secret changes, allowlist changes |
 
 **Snapshots.** A run stores a copy of its request and load configuration with `{{templates}}` intact
@@ -220,8 +224,8 @@ Dequeue id (BRPOP)
 Because a claim is an atomic conditional update, a duplicated queue entry is harmless.
 
 **Concurrency.** Each worker runs `WORKER_LOAD_SLOTS` load tests (default 5) and
-`WORKER_DEBUG_SLOTS` debug sends (default 4) and `WORKER_FLOW_SLOTS` flow runs (default 3) in separate slots, so a long load test never delays a
-Send. A workspace may have `maxConcurrentRuns` load tests active (default 5). Runs are isolated by
+`WORKER_DEBUG_SLOTS` debug sends (default 4) and `WORKER_FLOW_SLOTS` flow runs (default 3) in separate
+slots, so a long load test never delays a Send. A workspace may have `maxConcurrentRuns` load tests active (default 5). Runs are isolated by
 their own directory and k6 process, and k6's REST port is disabled to avoid clashes.
 
 **Recovery.** A reaper in every worker runs every 30 seconds. It marks running runs without a
@@ -247,9 +251,24 @@ PDFs inline and offers other files for download (D92).
 Dry runs and auth profile tests reuse this path. A dry run resolves the request and runs the hooks
 without sending the request.
 
-### 6.5 Live updates
+### 6.5 Flow runs (automation tests)
 
-The worker publishes `RunEvent` messages (`status`, `metrics`, `log`) on `run:<id>`. The API's
+```
+POST /flows/:id/run
+  → order the boxes (topological, then position) → snapshot every request → guard and allowlist per step
+  → insert run (kind = flow) and its run_steps → enqueue on queue:flow
+  → worker runs flow.js: 1 VU × 1 iteration, the steps one after the other
+  → the engine prints a line when a step starts and ends; the worker follows the console file, masks,
+    stores the step and publishes it, while the flow is still running
+```
+
+One k6 process serves the whole flow, so the steps share cookies, logins and variables (D104). Values from
+earlier responses are inserted as data, never as templates (D105). Results are kept, so credentials in
+them are scrubbed more strictly than in a Send (D106).
+
+### 6.6 Live updates
+
+The worker publishes `RunEvent` messages (`status`, `metrics`, `log`, `steps`) on `run:<id>`. The API's
 WebSocket endpoint subscribes before it reads history, so no event falls between the two. The
 browser falls back to polling if the stream is unavailable.
 
@@ -268,6 +287,7 @@ into JavaScript. Secrets are read from `__ENV` using names listed in the config.
 | Authentication | `auth.js`, `tokens.js` |
 | Hooks | `scripting.js`, `helpers.js`, `errloc.js` |
 | Output | `debug.js`, `body.js`, `mask.js` |
+| Automation tests | `flow.js` (their entry point, instead of `main.js`), `passing.js` (reading and placing values) |
 
 - **Variables** resolve in this order: hook variables, dataset, environment, secrets.
 - **Auth types:** none, bearer, basic, digest, API key, OAuth2 client credentials, OAuth2 password,
@@ -290,10 +310,11 @@ into JavaScript. Secrets are read from `__ENV` using names listed in the config.
 | Types | `api/types.ts` mirrors the Go JSON tags |
 | Live data | `api/stream.ts` and `features/runs/useRunStream.ts` |
 | Editors | Monaco, bundled and lazy-loaded |
+| Automation canvas | React Flow, lazy-loaded; it draws the draft kept in the store (D107) |
 | Secrets | Write-only in forms; the server returns `hasValue` and never the value |
 
 Feature folders: `shell`, `collections`, `requests`, `environments`, `auth-profiles`, `datasets`,
-`scripts`, `load`, `runs`, `workspace`, `health`.
+`scripts`, `load`, `flows`, `runs`, `workspace`, `health`.
 
 In development Vite proxies `/api` to the API server, so the browser sees one origin.
 
@@ -351,7 +372,7 @@ runs against the testbed, and `make lint` runs the static checks. CI is defined 
 | --- | --- |
 | Only the local runner exists | k6 runs as the worker's user with **no CPU or memory limits**. The `Runner` interface is ready for a Docker or Kubernetes implementation |
 | Only dev authentication | `AUTH_MODE=oidc` is refused, so the system is not ready for shared or public use |
-| No production packaging | Only the testbed has a Dockerfile; the API, worker and web app have no images, and the API does not serve the web app |
-| No retention job | `run_metrics` and `audit_logs` grow without bound |
+| No production packaging | `compose.yaml` runs the whole app in Docker, but in dev mode for one machine; there are no published images |
+| No retention job | `run_metrics`, `run_steps` and `audit_logs` grow without bound |
 | Missing features | Postman import, collection export, HTML reports, run comparison, DNS and HTTP-file allowlist verification, WebSocket and GraphQL subscriptions, live WebSocket charts, GraphQL introspection |
 | Exactly-once-per-VU load shape | The load form offers constant VUs, ramping VUs and constant arrival rate only |

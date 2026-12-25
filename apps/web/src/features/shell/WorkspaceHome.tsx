@@ -24,6 +24,10 @@ export function WorkspaceHome() {
             Save it, open <strong>Load test</strong>, pick a preset and start: the live dashboard
             opens. Finished runs stay under <strong>Runs</strong>.
           </li>
+          <li>
+            To check several requests in one go, open <strong>Automation</strong>, drag them onto
+            the canvas, connect them and press <strong>Run</strong>.
+          </li>
         </ol>
       </section>
       <SystemStatus />

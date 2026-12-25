@@ -111,6 +111,15 @@ secret manager, not in git.
 covers WebSocket connections was not tested. The API guard (layer 1) is tested for `ws://`
 targets. Treat layer 2 for WebSockets as unverified until a test shows it.
 
+## Implemented (automation flows)
+
+| Control | Where |
+| --- | --- |
+| Every step passes the same guard, allowlist and script policy as a run of its own, before anything is queued; a passed value or a script cannot move a request to a host that is not allowed | `service.StartFlow`, `TestFlowTargetGuardIntegration`, `TestFlowStaysOnTheAllowlist` |
+| Values from responses are data: `{{secret}}` inside a response is never resolved, and line breaks in a header value are refused | `k6/engine/flow.js`, `passing.js` |
+| Stored results hold no credentials: workspace secrets, acquired tokens, and token-like fields, headers, cookies and parameters are masked in bodies, URLs, received values and script logs | `k6/engine/mask.js`, `TestFlowKeepsCredentialsOutOfResults` |
+| The UI asks before a run with steps that may change data, and says "not sent" only when that is certain. This guards against slips and is not access control: an editor can start any flow through the API | `ConfirmRun.tsx`, D108, D109 |
+
 ## Planned, by phase
 
 | Requirement | Phase |

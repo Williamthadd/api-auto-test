@@ -1,7 +1,8 @@
 # Bichon Test
 
-Design API requests Postman-style (REST, GraphQL, WebSocket) and run **load, stress, spike and soak
-tests** against them with [k6](https://k6.io). Self-hostable: a Go API and worker, a React UI,
+Design API requests Postman-style (REST, GraphQL, WebSocket), connect them into **automation tests** that
+run in order and pass values along, and run **load, stress, spike and soak tests** against them with
+[k6](https://k6.io). Self-hostable: a Go API and worker, a React UI,
 MySQL and Redis.
 
 > Status: **phase 8 (hardening and docs)**. All phases of [docs/PROMPT.md](docs/PROMPT.md) §10 have
@@ -146,6 +147,47 @@ curl -s -H "$J" -X POST $API/runs -d "{\"requestId\":$REQ,\"environmentId\":$ENV
 
 The full API is in [docs/api.md](docs/api.md).
 
+## Automation tests
+
+An automation test sends several saved requests one after the other and shows which ones work. Open
+**Automation** in the top bar and create one.
+
+1. **Choose requests.** Drag them from the sidebar onto the canvas, or press **+ Add request**. The
+   same request may be used more than once. Dragging a folder adds all of its requests, already
+   connected in order. REST and GraphQL requests can be steps; WebSocket requests cannot yet.
+2. **Connect them.** Drag from the dot on the right of a box to the next box. The numbers on the boxes
+   show the order: a box runs after every box with a line to it, and of several that could be next, the
+   upper one goes first. Steps run one at a time. A line that would close a loop is refused.
+3. **Pass values (optional).** Click a line, press **+ Add value** and choose what to take from the
+   first response (a field of the JSON body, a header, a cookie or the status code) and where to put it
+   in the next request (a parameter, a header, a body field or a `{{variable}}`). **Choose…** shows a
+   real response, so you can click the value. A line without values only sets the order.
+4. **Run** (Ctrl/⌘+Enter). This saves the test first. The boxes turn green or red while it runs, and the
+   results below show the status, the time, and what was sent and received per step.
+
+Example: *List items* → *Item detail*, whose URL is `{{baseUrl}}/items/{{itemId}}`. On the line, take
+`$.items[0].id` from the JSON body and set the variable `itemId`.
+
+- **When does a step pass?** When all checks of its request pass, or with a 2xx status if it has none.
+- **When a step fails**, the steps after it are skipped. Click a box to change that, to add a wait or
+  retries, or to leave the step out of runs. A step whose value is missing from the earlier response
+  fails with that reason, and its request is not sent.
+- **Steps that may change data:** before a run with POST, PUT, PATCH or DELETE requests or GraphQL
+  mutations, a dialog lists them together with the environment. Check that environment: the
+  requests are really sent.
+- **Saved requests never change.** Passed values count for that run only. A run uses the saved version of
+  each request, and tells you when one has unsaved changes.
+- **History** next to the results keeps past runs with their times, responses included (large bodies are
+  cut). They are also listed under **Runs** with *Kind: Automation tests*, where they can be deleted; nothing
+  deletes them automatically.
+- **Hidden values:** secrets, and fields that look like credentials (`token`, `session…`, `password`),
+  are stored and shown as `***`. They are still passed on correctly.
+- **Limits:** 50 steps per test, 500 runs a day per workspace (`maxFlowRunsPerDay`), and the
+  workspace's maximum duration for a whole run. If one step skips TLS verification, the whole run does.
+
+Not possible yet: conditions on lines, repeating a test for rows of a dataset, steps in parallel, and
+running a test on a schedule or as a load test.
+
 ## Load tests
 
 1. Open a request and choose **Load test** (next to **Request** in the request header).
@@ -180,7 +222,7 @@ run has its own live dashboard, and all of them are listed under **Runs**. One w
 once (`WORKER_LOAD_SLOTS`); past that, runs wait in the queue. Together they add up on the target and
 on the machine running k6, so size them accordingly.
 
-**Runs** lists every load test (and, with *Kind: Debug sends*, every Send), newest first, a page
+**Runs** lists every load test (and, with *Kind*, automation tests and debug sends), newest first, a page
 at a time: choose 20, 50 or 100 per page, move with « ‹ › » or type a page number. Editors can
 delete finished runs with their results and logs, one at a time (**Delete** on the row) or several
 at once (tick them, then **Delete selected**). A queued or running run cannot be deleted: abort it
@@ -247,7 +289,7 @@ These are real gaps, not planned polish. Each is recorded in `docs/decisions.md`
 - A Docker or Kubernetes runner. The `Runner` interface is ready for it, but the local runner has
   **no CPU or memory limits** and k6 runs as the worker's user.
 - OIDC authentication (`AUTH_MODE=oidc` is refused); only the dev user works.
-- A retention job for `run_metrics` and `audit_logs`.
+- A retention job for `run_metrics`, `run_steps` and `audit_logs`.
 - Postman v2.1 import, collection export, HTML report export, and comparing two runs.
 - DNS and HTTP-file allowlist verification (manual verification by an admin works).
 - WebSocket and GraphQL subscriptions, and WebSocket charts on the live dashboard (WebSocket
