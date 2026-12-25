@@ -55,7 +55,7 @@ testbed/             Go module: local target server for integration tests (stdli
 compose.yaml         the whole app in Docker (includes deploy/docker-compose.yml)
 deploy/              docker-compose.yml (MySQL, Redis, testbed), docker/ (Dockerfiles, nginx, entrypoint)
 scripts/             dev.sh (runs api+worker+web), with-env.sh (exports .env for a command)
-docs/                architecture.md, security.md, decisions.md, licenses.md, reference/schema.sql
+docs/                architecture.md, security.md, decisions.md, licenses.md, mcp.md (user guide), reference/schema.sql
 ```
 
 k6/engine/: `main.js` (entry; never generated), `vars.js` `random.js` `jsonpath.js` `checks.js`

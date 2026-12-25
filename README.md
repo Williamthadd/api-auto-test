@@ -194,6 +194,7 @@ The full API is in [docs/api.md](docs/api.md).
 
 Bichon Test has an MCP server, so that Claude Code (or another AI tool that supports MCP) can add, change
 and delete saved requests while you work in a different project. This app only has to be running.
+**Step-by-step guide with prompts to copy: [docs/mcp.md](docs/mcp.md).**
 
 Register it once, for all your projects:
 
