@@ -637,3 +637,8 @@ the worker resolve that host and pass it to k6's `hosts` option for `localhost` 
 the URL and Host header stay as written. It applies only with `ALLOW_PRIVATE_TARGETS=true`. `[::1]`
 is not redirected.
 
+
+**D100. The URL bar shows the query params.** It displays the stored URL plus the enabled params, and
+editing it writes the query back into `queryParams` (`apps/web/src/lib/url.ts`). The stored format,
+API and engine are unchanged. Disabled rows stay in the table only. Typing `+` in the bar reads as a
+space, as servers read it in a query.

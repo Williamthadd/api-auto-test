@@ -113,10 +113,28 @@ describe('RequestPage', () => {
     const send = api.calls.find((c) => c.path.endsWith('/send'));
     expect(send?.body).toMatchObject({
       environmentId: 9,
-      request: { url: '{{baseUrl}}/items?x=1', method: 'GET', name: 'List items' },
+      request: {
+        url: '{{baseUrl}}/items',
+        queryParams: [{ key: 'x', value: '1', enabled: true }],
+        method: 'GET',
+        name: 'List items',
+      },
     });
     // Sending does not save.
     expect(api.calls.some((c) => c.method === 'PUT')).toBe(false);
+  });
+
+  it('shows query params in the URL bar and keeps both in step', async () => {
+    setup();
+    const url = await screen.findByLabelText('URL');
+
+    // Typing is never rewritten, not even the separators that hold no param yet.
+    await userEvent.type(url, '?a=1&');
+    expect(url).toHaveValue('{{baseUrl}}/items?a=1&');
+    expect(screen.getByLabelText('Query parameters row 1 key')).toHaveValue('a');
+
+    await userEvent.type(screen.getByLabelText('Query parameters row 1 value'), '2');
+    expect(url).toHaveValue('{{baseUrl}}/items?a=12');
   });
 
   it('sends with Ctrl+Enter', async () => {

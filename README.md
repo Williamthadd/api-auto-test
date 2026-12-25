@@ -71,6 +71,12 @@ Open <http://localhost:5173>. Dev mode signs you in as a local user who owns "De
 The testbed (`testbed/README.md`) is a target for every feature: REST methods, all auth types
 (bearer, basic, digest, API key, OAuth2, login flows, cookie sessions), GraphQL and WebSocket.
 
+### Query parameters
+
+The URL bar shows the full URL, including the enabled rows of **Params**
+(`{{baseUrl}}/echo?page=1&limit=10`). Editing either one updates the other. Unticking a row removes it
+from the URL but keeps it in the table.
+
 ### Import a cURL command
 
 Instead of filling in a request field by field, paste a cURL command, for example from your

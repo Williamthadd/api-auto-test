@@ -7,6 +7,8 @@ import type { Protocol, RequestSpec, StoredRequest } from '../../api/types';
 import { Alert, Button, ErrorAlert, Select, Spinner, TabList } from '../../components/ui';
 import { CurlParseError, applyCurl, looksLikeCurl, parseCurl } from '../../lib/curl';
 import { folderPath, buildTree } from '../../lib/tree';
+import { composeUrl, splitUrl } from '../../lib/url';
+import { deepEqual } from '../../lib/deepEqual';
 import { useWorkspaceUI } from '../../store/workspace-ui';
 import { ResizeHandle } from '../../components/ResizeHandle';
 import { RESPONSE_MIN, responseMax } from '../../lib/layout';
@@ -86,6 +88,18 @@ function RequestWorkspace({ stored, mode }: { stored: StoredRequest; mode: 'edit
   const update = (patch: Partial<RequestSpec>) => {
     setDraft(stored.id, { ...spec, ...patch });
   };
+
+  // What was typed in the URL bar, shown as long as it still describes the request, so
+  // that "?a=" or a trailing "&" is not rewritten under the cursor.
+  const [typedUrl, setTypedUrl] = useState<string | null>(null);
+  const fullUrl =
+    typedUrl !== null &&
+    deepEqual(splitUrl(typedUrl, spec.queryParams), {
+      url: spec.url,
+      queryParams: spec.queryParams,
+    })
+      ? typedUrl
+      : composeUrl(spec.url, spec.queryParams);
 
   const { environmentId, environment } = useSelectedEnvironment(ws);
   const known = useMemo(
@@ -344,14 +358,15 @@ function RequestWorkspace({ stored, mode }: { stored: StoredRequest; mode: 'edit
             <div className="flex min-w-60 flex-1 rounded-md border border-zinc-300 bg-white focus-within:ring-2 focus-within:ring-indigo-500 dark:border-zinc-700 dark:bg-zinc-900">
               <VariableInput
                 label="URL"
-                value={spec.url}
+                value={fullUrl}
                 readOnly={readOnly}
                 knownVariables={known}
                 placeholder={
                   spec.protocol === 'websocket' ? 'wss://{{host}}/socket' : '{{baseUrl}}/items'
                 }
-                onChange={(url) => {
-                  update({ url });
+                onChange={(text) => {
+                  setTypedUrl(text);
+                  update(splitUrl(text, spec.queryParams));
                 }}
                 onPaste={(e) => {
                   if (pasteCurl(e.clipboardData.getData('text'))) e.preventDefault();
@@ -369,7 +384,7 @@ function RequestWorkspace({ stored, mode }: { stored: StoredRequest; mode: 'edit
             </Button>
           </div>
           <UnknownVariables
-            url={spec.url}
+            url={fullUrl}
             known={known}
             hasEnvironment={environment !== undefined}
           />
