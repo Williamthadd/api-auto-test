@@ -221,7 +221,9 @@ request. REST and GraphQL requests are supported.
   (`maxFlowRunsPerDay`), and may take at most `maxDurationSec` in total.
 
 **Steps** are `{seq, nodeId, name, method, status, httpStatus, attempts, durationMs, error}`. A step's
-`status` is `pending`, `running`, `passed`, `failed` or `skipped`. The detail adds `request`, `response`,
+`status` is `pending`, `running`, `passed`, `failed` or `skipped`. `httpStatus` is `null` when nothing was
+sent, and `0` when no response was received (a timeout, or a run that ended first: the request may have
+reached the server). The detail adds `request`, `response`,
 `checks` and `auth` as in `DebugResult` below, plus `inputs`: the values the step received. A flow
 run's `steps` field counts them: `{total, passed, failed, skipped}`.
 

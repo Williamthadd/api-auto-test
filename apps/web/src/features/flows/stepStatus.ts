@@ -51,8 +51,15 @@ export function stepSummary(s: RunStep): string {
   if (s.httpStatus === null) return `${icon} ${label}, not sent`;
   const parts = [
     s.httpStatus > 0 ? String(s.httpStatus) : 'no response',
-    formatMs(s.durationMs),
+    ...(s.durationMs > 0 || s.httpStatus > 0 ? [formatMs(s.durationMs)] : []),
     ...(s.attempts > 1 ? [`${String(s.attempts)} attempts`] : []),
   ];
   return `${icon} ${label} · ${parts.join(' · ')}`;
+}
+
+/** The time column of a step: how long its request took, or why there is no time. */
+export function stepTime(s: RunStep): string {
+  if (s.status !== 'passed' && s.status !== 'failed') return STEP_STATUS[s.status].label;
+  if (s.httpStatus === null) return 'not sent';
+  return s.durationMs > 0 || s.httpStatus > 0 ? formatMs(s.durationMs) : '–';
 }

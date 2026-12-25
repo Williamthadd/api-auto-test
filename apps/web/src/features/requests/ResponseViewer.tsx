@@ -1,5 +1,11 @@
-import { useState } from 'react';
-import type { DebugAuthStep, DebugResult } from '../../api/types';
+import { useState, type ReactNode } from 'react';
+import type {
+  DebugAuthStep,
+  DebugCheck,
+  DebugRequest,
+  DebugResponse,
+  DebugResult,
+} from '../../api/types';
 import { Alert, Badge, EmptyState, ErrorAlert, Spinner, TabList } from '../../components/ui';
 import { base64ToBytes, downloadName, mediaTypeOf } from '../../lib/binary';
 import { formatBytes, formatMs, prettyBody } from '../../lib/format';
@@ -205,8 +211,6 @@ export function ResponseViewer({
   pending: boolean;
   error: unknown;
 }) {
-  const [tab, setTab] = useState<Tab>('body');
-
   if (pending) {
     return (
       <div className="p-6">
@@ -226,6 +230,40 @@ export function ResponseViewer({
     );
   }
 
+  return (
+    <ExchangeView
+      exchange={result}
+      logs={result.logs}
+      note={<>total {formatMs(result.durationMs)} incl. k6 start-up</>}
+    />
+  );
+}
+
+/** What was sent and received, by a debug Send or by a step of an automation test. */
+export interface Exchange {
+  request: DebugRequest | null;
+  response: DebugResponse | null;
+  checks: DebugCheck[];
+  auth: DebugAuthStep[];
+  warnings: string[];
+  error?: string;
+}
+
+export function ExchangeView({
+  exchange: result,
+  logs,
+  note,
+  noRequest = 'The request was not sent.',
+}: {
+  exchange: Exchange;
+  /** Log output; the Logs tab is left out without it. */
+  logs?: string[];
+  /** Shown after the response's size and time. */
+  note?: ReactNode;
+  /** Shown in place of the request when there is none. */
+  noRequest?: string;
+}) {
+  const [tab, setTab] = useState<Tab>('body');
   const res = result.response;
   const errorText =
     result.error !== undefined && result.error !== '' ? result.error : (res?.error ?? '');
@@ -236,7 +274,9 @@ export function ResponseViewer({
     { id: 'checks' as const, label: 'Checks', count: result.checks.length },
     { id: 'request' as const, label: 'Request' },
     { id: 'timings' as const, label: 'Timings' },
-    { id: 'logs' as const, label: 'Logs', count: result.logs.length + result.warnings.length },
+    ...(logs
+      ? [{ id: 'logs' as const, label: 'Logs', count: logs.length + result.warnings.length }]
+      : []),
   ];
 
   return (
@@ -255,7 +295,7 @@ export function ResponseViewer({
             {passed}/{result.checks.length} checks passed
           </Badge>
         )}
-        <span className="text-zinc-500">total {formatMs(result.durationMs)} incl. k6 start-up</span>
+        {note !== undefined && <span className="text-zinc-500">{note}</span>}
       </div>
 
       {errorText !== '' && (
@@ -325,7 +365,7 @@ export function ResponseViewer({
               )}
             </div>
           ) : (
-            <p className="text-sm text-zinc-500">The request was not sent.</p>
+            <p className="text-sm text-zinc-500">{noRequest}</p>
           ))}
         {tab === 'timings' && res && (
           <table className="text-sm" aria-label="Timings">
@@ -345,11 +385,11 @@ export function ResponseViewer({
           </table>
         )}
         {tab === 'logs' &&
-          (result.logs.length === 0 ? (
+          (!logs || logs.length === 0 ? (
             <p className="text-sm text-zinc-500">No log output.</p>
           ) : (
             <pre className="max-h-[40vh] overflow-auto rounded-md bg-zinc-100 p-3 font-mono text-[12px] whitespace-pre-wrap dark:bg-zinc-950">
-              {result.logs.join('\n')}
+              {logs.join('\n')}
             </pre>
           ))}
       </div>

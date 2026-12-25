@@ -21,6 +21,8 @@ export const qk = {
   runStep: (ws: number, id: string, nodeId: string) =>
     ['ws', ws, 'run', id, 'steps', nodeId] as const,
   flows: (ws: number) => ['ws', ws, 'flows'] as const,
+  /** Every opened flow, for changes that affect any of them (deleted runs). */
+  anyFlow: (ws: number) => ['ws', ws, 'flow'] as const,
   flow: (ws: number, id: number) => ['ws', ws, 'flow', id] as const,
   runLogs: (ws: number, id: string) => ['ws', ws, 'run', id, 'logs'] as const,
 };

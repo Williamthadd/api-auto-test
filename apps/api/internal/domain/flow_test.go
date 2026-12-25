@@ -143,6 +143,19 @@ func TestFlowValidate(t *testing.T) {
 	}
 }
 
+func TestSettledSaysThatAnInterruptedRequestMayHaveBeenSent(t *testing.T) {
+	s := RunStep{Status: StepRunning, Attempts: 1}.Settled(RunAborted)
+	if s.Status != StepFailed || s.HTTPStatus == nil || *s.HTTPStatus != 0 || !strings.Contains(s.Error, "may have been sent") {
+		t.Errorf("interrupted step = %+v", s)
+	}
+	if s := (RunStep{Status: StepRunning}).Settled(RunRunning); s.Status != StepRunning || s.Error != "" || s.HTTPStatus != nil {
+		t.Errorf("step of an active run = %+v", s)
+	}
+	if s := (RunStep{Status: StepPending}).Settled(RunAborted); s.Status != StepSkipped || s.HTTPStatus != nil {
+		t.Errorf("step that never started = %+v", s)
+	}
+}
+
 func TestSettledStep(t *testing.T) {
 	for _, tc := range []struct {
 		step StepStatus

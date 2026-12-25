@@ -1,12 +1,14 @@
 import { create } from 'zustand';
 import { createJSONStorage, persist } from 'zustand/middleware';
 import type { DebugResult, FlowSpec, RequestSpec } from '../api/types';
-import { clamp, RESPONSE_DEFAULT, SIDEBAR_DEFAULT } from '../lib/layout';
+import { clamp, RESPONSE_DEFAULT, RESULTS_DEFAULT, SIDEBAR_DEFAULT } from '../lib/layout';
 
 /** Panel sizes in px, persisted per viewer. */
 export interface LayoutSizes {
   sidebarWidth: number;
   responseHeight: number;
+  /** Results of an automation test, below its canvas. */
+  resultsHeight: number;
 }
 
 // Client state only. Server data lives in TanStack Query.
@@ -103,7 +105,11 @@ export const useWorkspaceUI = create<WorkspaceUIState>()(
         set((s) => ({ lastSend: { ...s.lastSend, [requestId]: result } }));
       },
 
-      layout: { sidebarWidth: SIDEBAR_DEFAULT, responseHeight: RESPONSE_DEFAULT },
+      layout: {
+        sidebarWidth: SIDEBAR_DEFAULT,
+        responseHeight: RESPONSE_DEFAULT,
+        resultsHeight: RESULTS_DEFAULT,
+      },
       nudgeLayout: (key, change, min, max) => {
         set((s) => ({ layout: { ...s.layout, [key]: clamp(s.layout[key] + change, min, max) } }));
       },
@@ -123,6 +129,11 @@ export const useWorkspaceUI = create<WorkspaceUIState>()(
       storage: createJSONStorage(() => localStorage),
       // Only the environment choice is persisted; the rest is in-memory.
       partialize: (s) => ({ environmentByWorkspace: s.environmentByWorkspace, layout: s.layout }),
+      // Sizes stored by an earlier version may lack a panel that was added since.
+      merge: (stored, initial) => {
+        const s = (stored ?? {}) as Partial<WorkspaceUIState>;
+        return { ...initial, ...s, layout: { ...initial.layout, ...s.layout } };
+      },
     },
   ),
 );

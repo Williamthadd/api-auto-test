@@ -7,6 +7,7 @@ import {
   ReactFlow,
   ReactFlowProvider,
   useReactFlow,
+  useViewportStore,
   type Edge,
   type Node,
   type NodeProps,
@@ -15,7 +16,7 @@ import {
   type OnNodesChange,
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
-import { useEffect, useMemo, useState, type DragEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type DragEvent } from 'react';
 import type { FlowGraph, FlowNode, RequestSummary, RunStep } from '../../api/types';
 import { formatMs } from '../../lib/format';
 import { readTreeDrag, TREE_DRAG_TYPE, type TreeDragItem } from '../../lib/treeDrag';
@@ -171,6 +172,21 @@ function Canvas({
   useEffect(() => {
     if (fitSignal > 0) void flow.fitView({ ...FIT, duration: 200 });
   }, [fitSignal, flow]);
+
+  // The results open below the canvas and make it shorter. If every box was in view, keep it so:
+  // that is when the boxes change colour. A part the user zoomed in on is left alone.
+  const height = useViewportStore((s) => s.height);
+  const lastHeight = useRef(height);
+  useEffect(() => {
+    const before = lastHeight.current;
+    lastHeight.current = height;
+    if (height >= before) return;
+    const { y, zoom } = flow.getViewport();
+    const box = flow.getNodesBounds(flow.getNodes());
+    const top = box.y * zoom + y;
+    const bottom = top + box.height * zoom;
+    if (top >= 0 && bottom <= before && bottom > height) void flow.fitView(FIT);
+  }, [height, flow]);
 
   const nodes = useMemo((): BoxNode[] => {
     const numbers = stepNumbers(graph);

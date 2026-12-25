@@ -370,7 +370,7 @@ type RunStep struct {
 	Name       string     `json:"name"`
 	Method     string     `json:"method"`
 	Status     StepStatus `json:"status"`
-	HTTPStatus *int       `json:"httpStatus"`
+	HTTPStatus *int       `json:"httpStatus"` // null: nothing was sent; 0: no response was received
 	Attempts   uint32     `json:"attempts"`
 	DurationMs uint32     `json:"durationMs"` // of the last attempt's request
 	Error      string     `json:"error,omitempty"`
@@ -419,7 +419,10 @@ type FlowRunCounts struct {
 // Settled returns the step as it should be shown for a run with status run.
 func (s RunStep) Settled(run RunStatus) RunStep {
 	if s.Status == StepRunning && run.Terminal() {
-		s.Error = "the run ended before this step finished"
+		// Nobody knows how far it got, so it must not look as if nothing was sent.
+		noResponse := 0
+		s.HTTPStatus = &noResponse
+		s.Error = "the run ended before this step finished; its request may have been sent"
 	}
 	s.Status = SettledStep(s.Status, run)
 	return s

@@ -683,3 +683,13 @@ zooming, touch and keyboard control are its job. It does not own the flow: the d
 store does, and the canvas only keeps the sizes the browser measured. The order of the boxes is computed
 in the browser too (`flowGraph.ts`), so the numbers change while a box is dragged; the Go and TypeScript
 versions are tested with the same cases. Its "React Flow" label stays, as its authors ask of free users.
+
+**D108. Running a flow asks first when a step may change data.** Requests are saved against real systems,
+and one click on Run sends all of them. Every step that is not GET, HEAD or OPTIONS, and every GraphQL
+request with a mutation, is listed together with the environment. "Don't ask again" covers exactly those
+requests on that environment, and only until the page is left. This protects against a slip; it is not
+access control, and the API does not ask.
+
+**D109. "Not sent" is said only when it is certain.** `httpStatus` is null when the engine stopped before
+sending, and 0 when no response came. A step cut off by Stop, a time limit or a lost worker counts as the
+latter, and its message says that the request may have been sent: whoever repeats a POST needs to know.

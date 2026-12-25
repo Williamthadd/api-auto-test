@@ -458,6 +458,7 @@ export interface RunStep {
   name: string;
   method: string;
   status: StepStatus;
+  /** Null when nothing was sent, 0 when no response was received. */
   httpStatus: number | null;
   attempts: number;
   durationMs: number;

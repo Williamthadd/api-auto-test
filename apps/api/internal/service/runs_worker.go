@@ -149,7 +149,7 @@ func (s *Service) RecordStep(ctx context.Context, runID uint64, step domain.RunS
 		Status: repository.RunStepsStatus(step.Status), Attempts: step.Attempts, DurationMs: step.DurationMs,
 		ErrorMessage: nullString(cutText(step.Error, 1024)), RunID: runID, Seq: step.Seq,
 	}
-	if c := step.HTTPStatus; c != nil && *c > 0 && *c < 1000 {
+	if c := step.HTTPStatus; c != nil && *c >= 0 && *c < 1000 {
 		params.HttpStatus = sql.NullInt16{Int16: int16(*c), Valid: true} //nolint:gosec // bounded
 	}
 	if detail != nil {

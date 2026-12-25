@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { MetricSample, Run } from '../../api/types';
+import type { MetricSample, Run, RunStep } from '../../api/types';
 import {
   applyRunEvent,
   emptyRunView,
@@ -7,6 +7,7 @@ import {
   latestTotals,
   mergeLogs,
   mergeSamples,
+  mergeSteps,
   reconnectDelayMs,
 } from './runState';
 
@@ -28,6 +29,25 @@ function sample(t: number, over: Partial<MetricSample> = {}): MetricSample {
   };
 }
 const run = { id: 'R1', status: 'running' } as Run;
+
+describe('steps of a flow run', () => {
+  const step = (seq: number, status: RunStep['status']) => ({ seq, status }) as RunStep;
+
+  it('updates only the steps an event carries, in the order of the run', () => {
+    let s = applyRunEvent(emptyRunView, {
+      type: 'steps',
+      steps: [step(2, 'pending'), step(0, 'pending'), step(1, 'pending')],
+    });
+    s = applyRunEvent(s, { type: 'steps', steps: [step(0, 'passed'), step(1, 'running')] });
+    expect(s.steps.map((x) => x.status)).toEqual(['passed', 'running', 'pending']);
+  });
+
+  it('accepts a change before the list of all steps', () => {
+    const early = mergeSteps([], [step(1, 'running')]);
+    const all = mergeSteps([step(0, 'passed'), step(1, 'pending'), step(2, 'pending')], early);
+    expect(all.map((x) => x.status)).toEqual(['passed', 'running', 'pending']);
+  });
+});
 
 describe('applyRunEvent', () => {
   it('replaces the run on status events', () => {

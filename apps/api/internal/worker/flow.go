@@ -42,7 +42,7 @@ func newFlowRecorder(snap domain.FlowRunSnapshot, red *redact.Redactor, maxBody,
 type stepEvent struct {
 	Status     domain.StepStatus `json:"status"`
 	Attempts   uint32            `json:"attempts"`
-	HTTPStatus int               `json:"httpStatus"`
+	HTTPStatus *int              `json:"httpStatus"` // see domain.RunStep
 	DurationMs float64           `json:"durationMs"`
 	Error      string            `json:"error"`
 }
@@ -81,9 +81,7 @@ func (f *flowRecorder) step(ev *k6out.DebugEvent) {
 		f.record(*step, nil)
 		return
 	}
-	if data.HTTPStatus > 0 {
-		step.HTTPStatus = &data.HTTPStatus
-	}
+	step.HTTPStatus = data.HTTPStatus
 	step.DurationMs = uint32(math.Round(min(max(data.DurationMs, 0), math.MaxUint32)))
 	step.Error = f.red.String(data.Error)
 	detail := f.detail(ev.Iteration)

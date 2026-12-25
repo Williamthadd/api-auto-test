@@ -51,6 +51,7 @@ export function RunsPage() {
   const runs = q.data?.items ?? noRuns;
   const total = q.data?.total ?? 0;
   const pages = Math.max(1, Math.ceil(total / pageSize));
+  const flows = kind === 'flow';
   const deletable = runs.filter((r) => !isActive(r.status));
 
   /** Moves to another page (or filter), dropping the selection, which is per page. */
@@ -68,6 +69,9 @@ export function RunsPage() {
       const last = Math.max(1, Math.ceil((total - ids.length) / pageSize));
       if (page > last) setPage(last);
       void qc.invalidateQueries({ queryKey: qk.runs(ws) });
+      // A flow's last run may be among them.
+      void qc.invalidateQueries({ queryKey: qk.flows(ws) });
+      void qc.invalidateQueries({ queryKey: qk.anyFlow(ws) });
     },
   });
   const confirmDelete = (ids: string[]) => {
@@ -105,6 +109,7 @@ export function RunsPage() {
                 }}
               >
                 <option value="load">Load tests</option>
+                <option value="flow">Automation tests</option>
                 <option value="debug">Debug sends</option>
               </Select>
             )}
@@ -135,7 +140,15 @@ export function RunsPage() {
       {remove.error && <ErrorAlert error={remove.error} />}
       {q.isSuccess && total === 0 && (
         <EmptyState title="No runs yet">
-          Open a request, switch to <strong>Load test</strong> and start one.
+          {kind === 'flow' ? (
+            <>
+              Open <strong>Automation</strong>, choose a test and run it.
+            </>
+          ) : (
+            <>
+              Open a request, switch to <strong>Load test</strong> and start one.
+            </>
+          )}
         </EmptyState>
       )}
 
@@ -187,13 +200,19 @@ export function RunsPage() {
                   </th>
                 )}
                 <th className="px-3 py-2 font-medium">Status</th>
-                <th className="px-3 py-2 font-medium">Request</th>
-                <th className="px-3 py-2 font-medium">Profile</th>
+                <th className="px-3 py-2 font-medium">{flows ? 'Automation test' : 'Request'}</th>
+                {!flows && <th className="px-3 py-2 font-medium">Profile</th>}
                 <th className="px-3 py-2 font-medium">Queued</th>
                 <th className="px-3 py-2 font-medium">Duration</th>
-                <th className="px-3 py-2 text-right font-medium">Requests</th>
-                <th className="px-3 py-2 text-right font-medium">p95</th>
-                <th className="px-3 py-2 text-right font-medium">Errors</th>
+                {flows ? (
+                  <th className="px-3 py-2 text-right font-medium">Steps passed</th>
+                ) : (
+                  <>
+                    <th className="px-3 py-2 text-right font-medium">Requests</th>
+                    <th className="px-3 py-2 text-right font-medium">p95</th>
+                    <th className="px-3 py-2 text-right font-medium">Errors</th>
+                  </>
+                )}
                 {canEdit && (
                   <th className="px-3 py-2">
                     <span className="sr-only">Actions</span>
@@ -234,7 +253,7 @@ export function RunsPage() {
                       </td>
                     )}
                     <td className="px-3 py-2">
-                      <RunStatusBadge status={r.status} />
+                      <RunStatusBadge status={r.status} kind={r.kind} />
                     </td>
                     <td className="px-3 py-2">
                       <Link
@@ -248,20 +267,30 @@ export function RunsPage() {
                       </Link>
                       <span className="block text-xs text-zinc-500">{r.targetHost}</span>
                     </td>
-                    <td className="px-3 py-2">
-                      {r.load?.name ?? (r.kind === 'debug' ? 'Send' : '–')}
-                    </td>
+                    {!flows && (
+                      <td className="px-3 py-2">
+                        {r.load?.name ?? (r.kind === 'debug' ? 'Send' : '–')}
+                      </td>
+                    )}
                     <td className="px-3 py-2 whitespace-nowrap">{formatDateTime(r.queuedAt)}</td>
                     <td className="px-3 py-2">{runDuration(r)}</td>
-                    <td className="px-3 py-2 text-right tabular-nums">
-                      {r.summary ? formatInt(r.summary.totalRequests) : '–'}
-                    </td>
-                    <td className="px-3 py-2 text-right tabular-nums">
-                      {r.summary ? formatMs(r.summary.durationMs.p95) : '–'}
-                    </td>
-                    <td className="px-3 py-2 text-right tabular-nums">
-                      {r.summary ? formatPercent(r.summary.errorRate) : '–'}
-                    </td>
+                    {flows ? (
+                      <td className="px-3 py-2 text-right tabular-nums">
+                        {r.steps ? `${String(r.steps.passed)} of ${String(r.steps.total)}` : '–'}
+                      </td>
+                    ) : (
+                      <>
+                        <td className="px-3 py-2 text-right tabular-nums">
+                          {r.summary ? formatInt(r.summary.totalRequests) : '–'}
+                        </td>
+                        <td className="px-3 py-2 text-right tabular-nums">
+                          {r.summary ? formatMs(r.summary.durationMs.p95) : '–'}
+                        </td>
+                        <td className="px-3 py-2 text-right tabular-nums">
+                          {r.summary ? formatPercent(r.summary.errorRate) : '–'}
+                        </td>
+                      </>
+                    )}
                     {canEdit && (
                       <td className="px-3 py-2 text-right">
                         {/* A plain button: the ghost Button's text colour would win over red. */}

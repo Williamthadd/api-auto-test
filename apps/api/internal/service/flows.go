@@ -383,7 +383,7 @@ func (s *Service) StartFlow(ctx context.Context, a domain.Actor, flowID uint64, 
 }
 
 func httpStatusPtr(valid bool, code int16) *int {
-	if !valid || code <= 0 {
+	if !valid {
 		return nil
 	}
 	n := int(code)

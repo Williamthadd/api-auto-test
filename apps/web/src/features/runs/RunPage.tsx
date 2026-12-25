@@ -14,6 +14,7 @@ import {
   formatPercent,
   formatRate,
 } from '../../lib/format';
+import { FlowRunView } from '../flows/FlowRunView';
 import { useCanEdit, useWorkspaceId } from '../workspace/hooks';
 import { MetricChart } from './MetricChart';
 import { RunStatusBadge } from './RunStatusBadge';
@@ -33,6 +34,7 @@ export function RunPage() {
     );
   }
   if (q.error) return <ErrorAlert error={q.error} className="m-6" />;
+  if (q.data.kind === 'flow') return <FlowRunView key={runId} workspaceId={ws} runId={runId} />;
   return <RunView key={runId} workspaceId={ws} runId={runId} />;
 }
 

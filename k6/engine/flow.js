@@ -153,7 +153,10 @@ function maskSecretVars() {
   for (const [name, value] of Object.entries(vars)) if (isSecretName(name) && typeof value === 'string') mask.add(value);
 }
 
-/** Runs a step once. Returns { error, status, durationMs, show } with error '' when it passed. */
+/**
+ * Runs a step once. Returns { error, status, durationMs, show } with error '' when it passed.
+ * status is null when nothing was sent, and 0 when no response came.
+ */
 function attempt(i) {
   const step = steps[i];
   const scripting = scripts[i];
@@ -221,7 +224,7 @@ function attempt(i) {
   }
   return {
     error,
-    status: res ? res.status : 0,
+    status: res ? res.status : null,
     durationMs: res && res.timings ? res.timings.duration : 0,
     show() {
       const scrub = { scrub: true, scrubRequest: true, maxBinary: config.debug.maxBinaryBytes };
@@ -260,7 +263,7 @@ function runStep(i) {
       emit('step', { status: 'running', attempts: attempts + 1 });
     }
   } catch (e) {
-    result = { error: failure(e), status: 0, durationMs: 0, show() {} };
+    result = { error: failure(e), status: null, durationMs: 0, show() {} };
   }
   result.show();
   emit('step', {

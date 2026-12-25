@@ -4,27 +4,9 @@ import { Route, Routes } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { MetricSample, Run } from '../../api/types';
 import { must } from '../../test/must';
+import { FakeSocket, stubSocket } from '../../test/socket';
 import { renderApp, routeFetch } from '../../test/utils';
 import { RunPage } from './RunPage';
-
-class FakeSocket {
-  static instances: FakeSocket[] = [];
-  onopen: (() => void) | null = null;
-  onmessage: ((e: { data: string }) => void) | null = null;
-  onclose: ((e: { code: number }) => void) | null = null;
-  closed = false;
-  readonly url: string;
-  constructor(url: string) {
-    this.url = url;
-    FakeSocket.instances.push(this);
-  }
-  close() {
-    this.closed = true;
-  }
-  emit(event: unknown) {
-    this.onmessage?.({ data: JSON.stringify(event) });
-  }
-}
 
 const baseRun: Run = {
   id: '01M6WDQNRD0E05Q09886M7KB15',
@@ -88,8 +70,7 @@ const sample = (t: number, over: Partial<MetricSample> = {}): MetricSample => ({
 });
 
 beforeEach(() => {
-  FakeSocket.instances = [];
-  vi.stubGlobal('WebSocket', FakeSocket);
+  stubSocket();
 });
 afterEach(() => {
   vi.unstubAllGlobals();

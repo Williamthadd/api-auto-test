@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { Route, Routes } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Run } from '../../api/types';
+import { must } from '../../test/must';
 import { renderApp, routeFetch } from '../../test/utils';
 import { RunsPage } from './RunsPage';
 
@@ -93,6 +94,46 @@ describe('RunsPage', () => {
     expect(screen.getAllByText('1,234').length).toBeGreaterThan(0);
     expect(screen.getAllByText('4.5 ms').length).toBeGreaterThan(0);
     expect(screen.getByText('1–2 of 2')).toBeInTheDocument();
+  });
+
+  it('lists runs of automation tests with their passed steps', async () => {
+    const asked: string[] = [];
+    const flowRun = run('F1', {
+      kind: 'flow',
+      status: 'failed',
+      requestId: null,
+      flowId: 7,
+      requestName: 'Smoke',
+      load: undefined,
+      summary: undefined,
+      steps: { total: 5, passed: 3, failed: 1, skipped: 1 },
+    });
+    routeFetch({
+      'GET /me': () => ({
+        user: { id: 1 },
+        workspaces: [{ id: 1, name: 'W', role: 'viewer' }],
+      }),
+      'GET /workspaces/1/runs': (_, url) => {
+        asked.push(url.searchParams.get('kind') ?? '');
+        const items = asked.at(-1) === 'flow' ? [flowRun] : [run('R1')];
+        return { items, nextBefore: null, total: 1, page: 1, pageSize: 25 };
+      },
+    });
+    renderApp(
+      <Routes>
+        <Route path="/w/:workspaceId/runs" element={<RunsPage />} />
+      </Routes>,
+      '/w/1/runs',
+    );
+    await screen.findByText('List items');
+    await userEvent.selectOptions(screen.getByLabelText('Kind'), 'Automation tests');
+    const row = must((await screen.findByRole('link', { name: 'Smoke' })).closest('tr'));
+    expect(asked).toEqual(['load', 'flow']);
+    expect(screen.getByRole('columnheader', { name: 'Steps passed' })).toBeInTheDocument();
+    expect(screen.queryByRole('columnheader', { name: 'p95' })).not.toBeInTheDocument();
+    expect(row).toHaveTextContent('3 of 5');
+    // Thresholds belong to load tests.
+    expect(within(row).getByText('Failed')).toBeInTheDocument();
   });
 
   it('shows an empty state', async () => {

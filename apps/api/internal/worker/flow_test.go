@@ -49,7 +49,7 @@ func TestFlowRecorderStoresStepsAsTheyHappen(t *testing.T) {
 		engineEvent("step", 1, map[string]any{"status": "running", "attempts": 1}),
 		engineEvent("inputs", 1, []map[string]any{{"fromStep": 0, "from": "body", "path": "$.t", "to": "query", "name": "t", "value": "s3cr3t-value"}}),
 		consoleLine("two"), consoleLine("three"),
-		engineEvent("step", 1, map[string]any{"status": "failed", "attempts": 3, "error": "no s3cr3t-value"}),
+		engineEvent("step", 1, map[string]any{"status": "failed", "attempts": 3, "httpStatus": nil, "error": "no s3cr3t-value"}),
 		engineEvent("step", 99, map[string]any{"status": "passed"}), // not a step of this flow
 		[]byte("not json"),
 		engineEvent("done", 1, map[string]any{}),
@@ -81,6 +81,19 @@ func TestFlowRecorderStoresStepsAsTheyHappen(t *testing.T) {
 	}
 	if st, msg := f.outcome(time.Minute); st != domain.RunFailed || msg != `"save": no ***` {
 		t.Errorf("outcome = %s %q", st, msg)
+	}
+}
+
+// A request that got no response was still sent: that must not get lost.
+func TestFlowRecorderKeepsNoResponseApartFromNotSent(t *testing.T) {
+	f, got := recorder(10, 2, "timeout", "missing value")
+	f.line(engineEvent("step", 0, map[string]any{"status": "failed", "attempts": 1, "httpStatus": 0, "error": "the request failed: request timeout"}))
+	f.line(engineEvent("step", 1, map[string]any{"status": "failed", "attempts": 1, "httpStatus": nil, "error": "$.id is not in the response"}))
+	if s := (*got)[0].step.HTTPStatus; s == nil || *s != 0 {
+		t.Errorf("no response: httpStatus = %v, want 0", s)
+	}
+	if s := (*got)[1].step.HTTPStatus; s != nil {
+		t.Errorf("not sent: httpStatus = %d, want null", *s)
 	}
 }
 

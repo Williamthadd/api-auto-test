@@ -1,14 +1,18 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
-import { Link, useParams } from 'react-router';
-import { fetchFlow, updateFlow } from '../../api/endpoints';
+import { Link, useParams, useSearchParams } from 'react-router';
+import { ApiError } from '../../api/client';
+import { fetchFlow, fetchRequest, startFlow, updateFlow } from '../../api/endpoints';
 import { qk } from '../../api/queryKeys';
-import type { Flow, FlowGraph, FlowSpec, RunStep } from '../../api/types';
+import type { Flow, FlowGraph, FlowSpec, StoredRequest } from '../../api/types';
 import { Alert, Button, ErrorAlert, Spinner } from '../../components/ui';
 import { buildTree, type TreeIndex } from '../../lib/tree';
 import type { TreeDragItem } from '../../lib/treeDrag';
 import { useWorkspaceUI } from '../../store/workspace-ui';
-import { useCanEdit, useTree, useWorkspaceId } from '../workspace/hooks';
+import { isDirty, specOf } from '../requests/requestSpec';
+import { isActive } from '../runs/runState';
+import { useCanEdit, useSelectedEnvironment, useTree, useWorkspaceId } from '../workspace/hooks';
+import { ConfirmRun, type WritingStep } from './ConfirmRun';
 import { EdgeInspector, type StepRef } from './EdgeInspector';
 import type { Selection } from './FlowCanvas';
 import {
@@ -26,15 +30,19 @@ import {
   updateNode,
   type Point,
 } from './flowGraph';
+import { FlowRunPanel } from './FlowRunPanel';
 import { NodeInspector } from './NodeInspector';
 import { RequestPicker } from './RequestPicker';
-import { canBeStep, requestsInFolder } from './requests';
+import { canBeStep, mayChangeData, requestsInFolder } from './requests';
+import { FlowRunStream, useFlowRun } from './useFlowRun';
 
 // React Flow is only needed here, so it is not part of the first download.
 const FlowCanvas = lazy(() => import('./FlowCanvas'));
 
 const nothing: Selection = { nodes: [], edges: [] };
-const noSteps: ReadonlyMap<string, RunStep> = new Map();
+const RUN_ID = /^[0-9A-Za-z]{10,40}$/;
+const modKey =
+  typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl';
 
 /** Route element for /w/:workspaceId/flows/:flowId. */
 export function FlowPage() {
@@ -87,6 +95,20 @@ function FlowEditor({
   const [notice, setNotice] = useState<string | null>(null);
   const [checked, setChecked] = useState(false);
 
+  const { environmentId, environment } = useSelectedEnvironment(ws);
+  // The run on the boxes and in the results: the one in the address, else the last one.
+  const [params, setParams] = useSearchParams();
+  const askedRun = params.get('run');
+  const runId =
+    askedRun !== null && RUN_ID.test(askedRun) ? askedRun : (stored.lastRun?.id ?? null);
+  const shown = useFlowRun(ws, runId);
+  const active = shown.run !== null && isActive(shown.run.status);
+  const [resultsOpen, setResultsOpen] = useState(askedRun !== null);
+  // Steps that may change data, while the user is asked about them.
+  const [confirming, setConfirming] = useState<WritingStep[] | null>(null);
+  // What the user agreed to run without being asked again.
+  const [agreed, setAgreed] = useState<string | null>(null);
+
   /** The definition as it is now: several changes can arrive before the next render. */
   const current = (): FlowSpec => useWorkspaceUI.getState().flowDrafts[stored.id] ?? saved;
   const edit = (change: <G extends FlowGraph>(g: G) => G) => {
@@ -113,6 +135,9 @@ function FlowEditor({
     };
   };
 
+  const lineTitle = (from: string, to: string) =>
+    `${stepRef(from)?.title ?? ''} → ${stepRef(to)?.title ?? ''}`;
+
   const save = useMutation({
     mutationFn: (sent: FlowSpec) => updateFlow(ws, stored.id, sent),
     onSuccess: (f, sent) => {
@@ -128,16 +153,86 @@ function FlowEditor({
     if (problems.length === 0) save.mutate(spec);
   };
 
-  // Ctrl/⌘+S saves. The ref always holds the latest handler so the listener is registered once.
-  const actions = useRef({ save: doSave });
+  const start = useMutation({
+    mutationFn: async (environmentId: number | null) => {
+      const now = current();
+      if (isFlowDirty(now, saved)) await save.mutateAsync(now);
+      return startFlow(ws, stored.id, environmentId);
+    },
+    onSuccess: (r) => {
+      qc.setQueryData(qk.run(ws, r.id), r);
+      setParams({ run: r.id }, { replace: true });
+      setResultsOpen(true);
+      void qc.invalidateQueries({ queryKey: qk.runs(ws) });
+      void qc.invalidateQueries({ queryKey: qk.flows(ws) });
+      // Edits of a request that were never saved are not part of the run.
+      const { drafts } = useWorkspaceUI.getState();
+      const unsaved = [...numbers.keys()].flatMap((id) => {
+        const request = stepRef(id)?.request;
+        const known = request && qc.getQueryData<StoredRequest>(qk.request(ws, request.id));
+        return known && isDirty(drafts[known.id], specOf(known)) ? [`“${request.name}”`] : [];
+      });
+      setNotice(
+        unsaved.length > 0
+          ? `Unsaved changes in ${[...new Set(unsaved)].join(', ')} are not part of this run. Save the request and run again to use them.`
+          : null,
+      );
+    },
+  });
+
+  /** What was agreed to: these requests on this environment, nothing else. */
+  const agreement = (steps: readonly WritingStep[]) =>
+    JSON.stringify([environmentId, steps.map((s) => [s.method, s.requestId])]);
+
+  // Finds the steps that may change data, and asks before running them.
+  const prepare = useMutation({
+    mutationFn: async () => {
+      const writing: WritingStep[] = [];
+      for (const nodeId of numbers.keys()) {
+        const ref = stepRef(nodeId);
+        const request = ref?.request;
+        if (!request) continue;
+        const known =
+          request.protocol === 'graphql'
+            ? await qc.query({
+                queryKey: qk.request(ws, request.id),
+                queryFn: () => fetchRequest(ws, request.id),
+              })
+            : undefined;
+        if (!mayChangeData(request, known)) continue;
+        const { id: requestId, method } = request;
+        writing.push({ nodeId, requestId, title: ref.title, method });
+      }
+      return writing;
+    },
+    onSuccess: (writing) => {
+      if (writing.length === 0 || agreement(writing) === agreed) start.mutate(environmentId);
+      else setConfirming(writing);
+    },
+  });
+  const starting = prepare.isPending || start.isPending || save.isPending;
+  const doRun = () => {
+    if (readOnly || starting || active || confirming !== null || numbers.size === 0) return;
+    setChecked(true);
+    if (problems.length === 0) prepare.mutate();
+  };
+
+  // Ctrl/⌘+S saves, Ctrl/⌘+Enter runs. The ref always holds the latest handlers, so the
+  // listener is registered once.
+  const actions = useRef({ save: doSave, run: doRun });
   useEffect(() => {
-    actions.current = { save: doSave };
+    actions.current = { save: doSave, run: doRun };
   });
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (!(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== 's') return;
-      e.preventDefault();
-      actions.current.save();
+      if (!(e.ctrlKey || e.metaKey)) return;
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        actions.current.run();
+      } else if (e.key.toLowerCase() === 's') {
+        e.preventDefault();
+        actions.current.save();
+      }
     };
     window.addEventListener('keydown', onKey);
     return () => {
@@ -198,7 +293,17 @@ function FlowEditor({
   const edge = spec.edges.find((e) => e.id === edgeId);
   const source = edge ? stepRef(edge.source) : null;
   const target = edge ? stepRef(edge.target) : null;
-  const lastRunId = stored.lastRun?.id ?? null;
+  // A line shows the step it leads to: that is the one that received its values.
+  const selectedStep = node ?? edge?.target ?? null;
+
+  /** Turns a field of an API error ("nodes[2].url") into the step or line it is about. */
+  const fieldLabel = (field: string): string => {
+    const m = /^(nodes|edges)\[(\d+)\]/.exec(field);
+    if (!m) return field;
+    if (m[1] === 'nodes') return stepRef(spec.nodes[Number(m[2])]?.id ?? '')?.title ?? field;
+    const line = spec.edges[Number(m[2])];
+    return line ? lineTitle(line.source, line.target) : field;
+  };
 
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -236,7 +341,11 @@ function FlowEditor({
             >
               + Add request
             </Button>
-            <Button onClick={doSave} disabled={!dirty || save.isPending}>
+            <Button
+              onClick={doSave}
+              disabled={!dirty || save.isPending}
+              title={`Save (${modKey}+S)`}
+            >
               {save.isPending ? 'Saving…' : 'Save'}
             </Button>
             {dirty && (
@@ -252,11 +361,23 @@ function FlowEditor({
                 Discard
               </Button>
             )}
+            <Button
+              variant="primary"
+              onClick={doRun}
+              disabled={starting || active || numbers.size === 0}
+              title={
+                numbers.size === 0 ? 'Add a request first' : `Save and run once (${modKey}+Enter)`
+              }
+            >
+              {active ? 'Running…' : starting ? 'Starting…' : 'Run'}
+            </Button>
           </>
         )}
       </header>
 
-      {save.error && <ErrorAlert error={save.error} className="mx-4 mt-2" />}
+      {[save.error, prepare.error, start.error === save.error ? null : start.error].map(
+        (error, i) => error && <FlowError key={i} error={error} label={fieldLabel} />,
+      )}
       {notice !== null && (
         <Alert tone="warn" className="mx-4 mt-2 flex items-start justify-between gap-3">
           {notice}
@@ -273,7 +394,7 @@ function FlowEditor({
       )}
       {checked && problems.length > 0 && (
         <Alert tone="warn" className="mx-4 mt-2">
-          <p>Complete these values before saving:</p>
+          <p>Complete these values first:</p>
           <ul className="mt-1 list-disc pl-5">
             {problems.map((p, i) => {
               const line = spec.edges.find((e) => e.id === p.edgeId);
@@ -286,9 +407,7 @@ function FlowEditor({
                       setSelection({ nodes: [], edges: [p.edgeId] });
                     }}
                   >
-                    {line
-                      ? `${stepRef(line.source)?.title ?? ''} → ${stepRef(line.target)?.title ?? ''}`
-                      : 'Line'}
+                    {line ? lineTitle(line.source, line.target) : 'Line'}
                   </button>
                   : {p.message}
                 </li>
@@ -311,11 +430,19 @@ function FlowEditor({
               graph={spec}
               requests={index.requests}
               folders={folders}
-              steps={noSteps}
+              steps={shown.byNode}
               selection={selection}
               readOnly={readOnly}
               fitSignal={fitSignal}
-              onSelection={setSelection}
+              onSelection={(change) => {
+                // A step chosen in the results may belong to a box that is gone.
+                setSelection((s) =>
+                  change({
+                    nodes: s.nodes.filter((id) => spec.nodes.some((n) => n.id === id)),
+                    edges: s.edges.filter((id) => spec.edges.some((e) => e.id === id)),
+                  }),
+                );
+              }}
               onEdit={edit}
               onConnect={tryConnect}
               onDropItem={onDropItem}
@@ -377,7 +504,7 @@ function FlowEditor({
                 edge={edge}
                 source={source}
                 target={target}
-                runId={lastRunId}
+                runId={runId}
                 readOnly={readOnly}
                 onChange={(mappings) => {
                   edit((g) => setMappings(g, edge.id, mappings));
@@ -392,6 +519,40 @@ function FlowEditor({
         )}
       </div>
 
+      {runId !== null && (
+        <FlowRunPanel
+          workspaceId={ws}
+          flowId={stored.id}
+          run={shown.run}
+          steps={shown.steps}
+          error={shown.error}
+          open={resultsOpen}
+          selected={selectedStep}
+          onOpen={setResultsOpen}
+          onSelect={(id) => {
+            setSelection({ nodes: [id], edges: [] });
+          }}
+          onShowRun={(id) => {
+            setParams({ run: id }, { replace: true });
+          }}
+        />
+      )}
+      {active && runId !== null && <FlowRunStream key={runId} workspaceId={ws} runId={runId} />}
+
+      {confirming !== null && (
+        <ConfirmRun
+          steps={confirming}
+          environment={environment?.name}
+          onConfirm={(remember) => {
+            if (remember) setAgreed(agreement(confirming));
+            setConfirming(null);
+            start.mutate(environmentId);
+          }}
+          onClose={() => {
+            setConfirming(null);
+          }}
+        />
+      )}
       {picker !== null && (
         <RequestPicker
           index={index}
@@ -409,5 +570,23 @@ function FlowEditor({
         />
       )}
     </div>
+  );
+}
+
+/** An API error, with the names of steps and lines in place of field paths. */
+function FlowError({ error, label }: { error: unknown; label: (field: string) => string }) {
+  if (!(error instanceof ApiError) || error.fields.length === 0)
+    return <ErrorAlert error={error} className="mx-4 mt-2" />;
+  return (
+    <Alert className="mx-4 mt-2">
+      <p>{error.message}</p>
+      <ul className="mt-1 list-disc pl-5">
+        {error.fields.map((f) => (
+          <li key={`${f.field} ${f.message}`}>
+            {label(f.field)}: {f.message}
+          </li>
+        ))}
+      </ul>
+    </Alert>
   );
 }

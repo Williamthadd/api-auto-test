@@ -291,7 +291,7 @@ func TestFlowFailures(t *testing.T) {
 		if n := len(e.testbedLog("/status/503")); n != 3 {
 			t.Errorf("sent %d times, want 3", n)
 		}
-		if !strings.Contains(steps[2].Error, "the request failed: ") || steps[2].HTTPStatus != nil {
+		if !strings.Contains(steps[2].Error, "the request failed: ") || steps[2].HTTPStatus == nil || *steps[2].HTTPStatus != 0 {
 			t.Errorf("c = %+v", steps[2])
 		}
 		if *run.Steps != (domain.FlowRunCounts{Total: 4, Passed: 1, Failed: 2, Skipped: 1}) || !strings.HasPrefix(run.Error, `"Broken": `) {
@@ -309,8 +309,8 @@ func TestFlowFailures(t *testing.T) {
 		if statuses(steps) != "a=passed b=failed" || run.Error != `"Fine": $.data[0].id is not in the response of "Fine" (HTTP 200)` {
 			t.Errorf("run = %q, steps %s", run.Error, statuses(steps))
 		}
-		if n := len(e.testbedLog("/echo")) - before; n != 1 {
-			t.Errorf("sent %d requests, want 1", n)
+		if n := len(e.testbedLog("/echo")) - before; n != 1 || steps[1].HTTPStatus != nil {
+			t.Errorf("sent %d requests, want 1; b = %+v", n, steps[1])
 		}
 	})
 
@@ -401,7 +401,7 @@ func TestFlowAbortAndTimeLimit(t *testing.T) {
 	e.must(http.StatusAccepted, "alice", http.MethodPost, f.ws+"/runs/"+run.ID+"/abort", nil, nil)
 	run = e.waitRun(f.ws, run.ID, 15*time.Second)
 	steps := ff.steps(run.ID)
-	if run.Status != domain.RunAborted || statuses(steps) != "a=passed b=failed c=skipped" || steps[1].Error != "the run ended before this step finished" {
+	if run.Status != domain.RunAborted || statuses(steps) != "a=passed b=failed c=skipped" || !strings.Contains(steps[1].Error, "may have been sent") || steps[1].HTTPStatus == nil {
 		t.Errorf("aborted run = %s, steps %+v", run.Status, steps)
 	}
 
