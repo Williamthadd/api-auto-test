@@ -9,6 +9,8 @@ import {
   parseDebugResult,
   parseEnvironment,
   parseEnvironments,
+  parseFlow,
+  parseFlows,
   parseLoadProfile,
   parseLoadProfiles,
   parseLogs,
@@ -18,6 +20,8 @@ import {
   parseRequest,
   parseRun,
   parseRunPage,
+  parseRunStepDetail,
+  parseRunSteps,
   parseScriptValidation,
   parseTree,
   parseWorkspace,
@@ -35,6 +39,8 @@ import type {
   DryRunInput,
   Environment,
   EnvironmentInput,
+  Flow,
+  FlowSpec,
   LoadProfile,
   LoadProfileSpec,
   Me,
@@ -44,6 +50,8 @@ import type {
   Run,
   RunLog,
   RunPage,
+  RunStep,
+  RunStepDetail,
   ScriptValidation,
   SendInput,
   StoredRequest,
@@ -317,12 +325,57 @@ export async function createLoadProfile(
   return parseLoadProfile(await call(`${ws(workspaceId)}/load-profiles`, 'POST', input));
 }
 
+// --- automation flows --------------------------------------------------------
+
+export async function fetchFlows(workspaceId: number): Promise<Flow[]> {
+  return parseFlows(await apiFetch(`${ws(workspaceId)}/flows`));
+}
+
+export async function fetchFlow(workspaceId: number, id: number): Promise<Flow> {
+  return parseFlow(await apiFetch(`${ws(workspaceId)}/flows/${String(id)}`));
+}
+
+export async function createFlow(workspaceId: number, spec: FlowSpec): Promise<Flow> {
+  return parseFlow(await call(`${ws(workspaceId)}/flows`, 'POST', spec));
+}
+
+export async function updateFlow(workspaceId: number, id: number, spec: FlowSpec): Promise<Flow> {
+  return parseFlow(await call(`${ws(workspaceId)}/flows/${String(id)}`, 'PUT', spec));
+}
+
+export async function deleteFlow(workspaceId: number, id: number): Promise<void> {
+  await call(`${ws(workspaceId)}/flows/${String(id)}`, 'DELETE');
+}
+
+export async function startFlow(
+  workspaceId: number,
+  id: number,
+  environmentId: number | null,
+): Promise<Run> {
+  return parseRun(
+    await call(`${ws(workspaceId)}/flows/${String(id)}/run`, 'POST', { environmentId }),
+  );
+}
+
+export async function fetchRunSteps(workspaceId: number, runId: string): Promise<RunStep[]> {
+  return parseRunSteps(await apiFetch(`${ws(workspaceId)}/runs/${runId}/steps`));
+}
+
+export async function fetchRunStep(
+  workspaceId: number,
+  runId: string,
+  nodeId: string,
+): Promise<RunStepDetail> {
+  return parseRunStepDetail(await apiFetch(`${ws(workspaceId)}/runs/${runId}/steps/${nodeId}`));
+}
+
 // --- runs ------------------------------------------------------------------
 
 export interface RunListFilter {
   kind?: string;
   status?: string;
   requestId?: number;
+  flowId?: number;
   before?: number;
   /** 1-based page number: the response then carries the total. */
   page?: number;
@@ -336,6 +389,7 @@ export async function fetchRuns(workspaceId: number, f: RunListFilter = {}): Pro
         kind: f.kind,
         status: f.status,
         requestId: f.requestId,
+        flowId: f.flowId,
         before: f.before,
         page: f.page,
         limit: f.limit ?? 50,

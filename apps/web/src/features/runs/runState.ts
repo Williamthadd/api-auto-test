@@ -1,4 +1,4 @@
-import type { MetricSample, Run, RunEvent, RunLog, RunStatus } from '../../api/types';
+import type { MetricSample, Run, RunEvent, RunLog, RunStatus, RunStep } from '../../api/types';
 
 /** Everything the run page shows, built from REST and stream events. */
 export interface RunViewState {
@@ -7,9 +7,11 @@ export interface RunViewState {
   samples: MetricSample[];
   /** Captured log lines, ordered by seq, no duplicates. */
   logs: RunLog[];
+  /** Steps of a flow run, ordered by seq. */
+  steps: RunStep[];
 }
 
-export const emptyRunView: RunViewState = { run: null, samples: [], logs: [] };
+export const emptyRunView: RunViewState = { run: null, samples: [], logs: [], steps: [] };
 
 export function isActive(status: RunStatus): boolean {
   return status === 'queued' || status === 'running';
@@ -28,6 +30,8 @@ export function applyRunEvent(state: RunViewState, event: RunEvent): RunViewStat
       return { ...state, samples: mergeSamples(state.samples, event.samples) };
     case 'log':
       return { ...state, logs: mergeLogs(state.logs, event.logs) };
+    case 'steps':
+      return { ...state, steps: mergeSteps(state.steps, event.steps) };
   }
 }
 
@@ -47,6 +51,15 @@ export function mergeLogs(current: readonly RunLog[], incoming: readonly RunLog[
   const bySeq = new Map<number, RunLog>();
   for (const l of current) bySeq.set(l.seq, l);
   for (const l of incoming) bySeq.set(l.seq, l);
+  return [...bySeq.values()].sort((a, b) => a.seq - b.seq);
+}
+
+/** Steps are keyed by seq: an event carries the steps that changed, or all of them. */
+export function mergeSteps(current: readonly RunStep[], incoming: readonly RunStep[]): RunStep[] {
+  if (incoming.length === 0) return [...current];
+  const bySeq = new Map<number, RunStep>();
+  for (const s of current) bySeq.set(s.seq, s);
+  for (const s of incoming) bySeq.set(s.seq, s);
   return [...bySeq.values()].sort((a, b) => a.seq - b.seq);
 }
 

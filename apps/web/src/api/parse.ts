@@ -7,6 +7,7 @@ import type {
   DatasetPreview,
   DebugResult,
   Environment,
+  Flow,
   LoadProfile,
   Me,
   MetricSample,
@@ -15,6 +16,8 @@ import type {
   RunEvent,
   RunLog,
   RunPage,
+  RunStep,
+  RunStepDetail,
   ScriptValidation,
   StoredRequest,
   Workspace,
@@ -157,7 +160,10 @@ export function parseScriptValidation(v: unknown): ScriptValidation {
 export function parseQuota(v: unknown): Quota {
   const o = record(v, 'quota');
   number(o.maxVus, 'quota');
-  return v as Quota;
+  return {
+    ...o,
+    maxFlowRunsPerDay: typeof o.maxFlowRunsPerDay === 'number' ? o.maxFlowRunsPerDay : 0,
+  } as unknown as Quota;
 }
 
 export function parseRun(v: unknown): Run {
@@ -199,6 +205,50 @@ export function parseLogs(v: unknown): RunLog[] {
   return list(record(v, 'logs').items) as RunLog[];
 }
 
+export function parseFlow(v: unknown): Flow {
+  const o = record(v, 'automation test');
+  number(o.id, 'automation test');
+  string(o.name, 'automation test');
+  return {
+    ...o,
+    nodes: list(o.nodes),
+    edges: list(o.edges).map((e) => {
+      const edge = record(e, 'automation test');
+      return { ...edge, mappings: list(edge.mappings) };
+    }),
+    lastRun: isRecord(o.lastRun) ? o.lastRun : null,
+  } as unknown as Flow;
+}
+
+export function parseFlows(v: unknown): Flow[] {
+  return array(record(v, 'automation tests').items, 'automation tests').map(parseFlow);
+}
+
+function parseRunStep(v: unknown): RunStep {
+  const o = record(v, 'step');
+  number(o.seq, 'step');
+  string(o.nodeId, 'step');
+  string(o.status, 'step');
+  return v as RunStep;
+}
+
+export function parseRunSteps(v: unknown): RunStep[] {
+  return array(record(v, 'steps').items, 'steps').map(parseRunStep);
+}
+
+export function parseRunStepDetail(v: unknown): RunStepDetail {
+  const o = record(v, 'step');
+  return {
+    ...parseRunStep(v),
+    request: isRecord(o.request) ? o.request : null,
+    response: isRecord(o.response) ? o.response : null,
+    checks: list(o.checks),
+    auth: list(o.auth),
+    inputs: list(o.inputs),
+    warnings: list(o.warnings),
+  } as unknown as RunStepDetail;
+}
+
 export function parseDebugResult(v: unknown): DebugResult {
   const o = record(v, 'send');
   string(o.runId, 'send');
@@ -235,6 +285,8 @@ export function parseRunEvent(v: unknown): RunEvent | null {
       return { type: 'metrics', samples: list(v.samples) as MetricSample[] };
     case 'log':
       return { type: 'log', logs: list(v.logs) as RunLog[] };
+    case 'steps':
+      return { type: 'steps', steps: list(v.steps).map(parseRunStep) };
     default:
       return null;
   }

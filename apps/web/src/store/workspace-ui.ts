@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import { createJSONStorage, persist } from 'zustand/middleware';
-import type { DebugResult, RequestSpec } from '../api/types';
+import type { DebugResult, FlowSpec, RequestSpec } from '../api/types';
 import { clamp, RESPONSE_DEFAULT, SIDEBAR_DEFAULT } from '../lib/layout';
 
 /** Panel sizes in px, persisted per viewer. */
@@ -25,6 +25,11 @@ interface WorkspaceUIState {
   drafts: Record<number, RequestSpec>;
   setDraft: (requestId: number, spec: RequestSpec) => void;
   clearDraft: (requestId: number) => void;
+
+  /** Unsaved automation tests, by flow id. Absent = no unsaved changes. */
+  flowDrafts: Record<number, FlowSpec>;
+  setFlowDraft: (flowId: number, spec: FlowSpec) => void;
+  clearFlowDraft: (flowId: number) => void;
 
   /** Open request tabs per workspace, in display order. */
   openTabs: Record<string, number[]>;
@@ -53,6 +58,18 @@ export const useWorkspaceUI = create<WorkspaceUIState>()(
         set((s) => ({
           drafts: Object.fromEntries(
             Object.entries(s.drafts).filter(([id]) => Number(id) !== requestId),
+          ),
+        }));
+      },
+
+      flowDrafts: {},
+      setFlowDraft: (flowId, spec) => {
+        set((s) => ({ flowDrafts: { ...s.flowDrafts, [flowId]: spec } }));
+      },
+      clearFlowDraft: (flowId) => {
+        set((s) => ({
+          flowDrafts: Object.fromEntries(
+            Object.entries(s.flowDrafts).filter(([id]) => Number(id) !== flowId),
           ),
         }));
       },

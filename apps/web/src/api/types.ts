@@ -32,6 +32,7 @@ export interface Quota {
   maxDurationSec: number;
   maxConcurrentRuns: number;
   maxRunsPerDay: number;
+  maxFlowRunsPerDay: number;
 }
 
 // --- collections and requests ---------------------------------------------
@@ -272,7 +273,7 @@ export interface LoadProfile extends LoadProfileSpec, Timestamps {
   id: number;
 }
 
-export type RunKind = 'load' | 'debug';
+export type RunKind = 'load' | 'debug' | 'flow';
 export type RunStatus = 'queued' | 'running' | 'passed' | 'failed' | 'aborted' | 'error';
 
 export interface DurationStats {
@@ -317,6 +318,8 @@ export interface Run {
   kind: RunKind;
   status: RunStatus;
   requestId: number | null;
+  /** The automation flow of a flow run; null for other runs and once the flow is deleted. */
+  flowId: number | null;
   environmentId: number | null;
   loadProfileId: number | null;
   targetHost: string;
@@ -337,6 +340,8 @@ export interface Run {
     thresholds: Threshold[];
   };
   summary?: RunSummary;
+  /** Flow runs only: how many steps ended how. */
+  steps?: FlowRunCounts;
 }
 
 export interface RunPage {
@@ -375,7 +380,104 @@ export interface RunLog {
 export type RunEvent =
   | { type: 'status'; run: Run }
   | { type: 'metrics'; samples: MetricSample[] }
-  | { type: 'log'; logs: RunLog[] };
+  | { type: 'log'; logs: RunLog[] }
+  | { type: 'steps'; steps: RunStep[] };
+
+// --- automation flows -----------------------------------------------------
+
+export type FlowOnFailure = 'stop' | 'continue';
+
+/** One box on the canvas: a saved request and how to run it. */
+export interface FlowNode {
+  id: string;
+  requestId: number;
+  x: number;
+  y: number;
+  /** Left out of runs. */
+  disabled: boolean;
+  onFailure: FlowOnFailure;
+  delayMs: number;
+  retries: number;
+  retryDelayMs: number;
+}
+
+export type FlowFrom = 'body' | 'header' | 'cookie' | 'status';
+export type FlowTo = 'query' | 'header' | 'body' | 'variable';
+
+/** Passes one value from a line's source response into its target request. */
+export interface FlowMapping {
+  from: FlowFrom;
+  /** JSONPath, header name or cookie name; empty for the status code. */
+  path: string;
+  to: FlowTo;
+  name: string;
+}
+
+/** A line: target runs after source. */
+export interface FlowEdge {
+  id: string;
+  source: string;
+  target: string;
+  mappings: FlowMapping[];
+}
+
+export interface FlowGraph {
+  nodes: FlowNode[];
+  edges: FlowEdge[];
+}
+
+export interface FlowSpec extends FlowGraph {
+  name: string;
+}
+
+export interface FlowLastRun {
+  id: string;
+  status: RunStatus;
+  queuedAt: string;
+  startedAt: string | null;
+  finishedAt: string | null;
+}
+
+export interface Flow extends FlowSpec, Timestamps {
+  id: number;
+  lastRun: FlowLastRun | null;
+}
+
+export interface FlowRunCounts {
+  total: number;
+  passed: number;
+  failed: number;
+  skipped: number;
+}
+
+export type StepStatus = 'pending' | 'running' | 'passed' | 'failed' | 'skipped';
+
+export interface RunStep {
+  seq: number;
+  nodeId: string;
+  name: string;
+  method: string;
+  status: StepStatus;
+  httpStatus: number | null;
+  attempts: number;
+  durationMs: number;
+  error?: string;
+}
+
+/** A value a step received from an earlier one. */
+export interface StepInput extends FlowMapping {
+  fromStep: number;
+  value: string;
+}
+
+export interface RunStepDetail extends RunStep {
+  request: DebugRequest | null;
+  response: DebugResponse | null;
+  checks: DebugCheck[];
+  auth: DebugAuthStep[];
+  inputs: StepInput[];
+  warnings: string[];
+}
 
 // --- debug send -----------------------------------------------------------
 

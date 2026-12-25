@@ -677,3 +677,9 @@ keeps every request and response. Besides the workspace's own secrets, token-lik
 and parameters are replaced by `***`, and their values are masked everywhere from the moment the engine
 first sees them, including in script logs. Field names decide what counts, so a harmless field called
 `sessionCount` is hidden too.
+
+**D107. The canvas is React Flow (`@xyflow/react`), loaded only when a flow is opened.** Boxes, lines,
+zooming, touch and keyboard control are its job. It does not own the flow: the draft in the workspace
+store does, and the canvas only keeps the sizes the browser measured. The order of the boxes is computed
+in the browser too (`flowGraph.ts`), so the numbers change while a box is dragged; the Go and TypeScript
+versions are tested with the same cases. Its "React Flow" label stays, as its authors ask of free users.

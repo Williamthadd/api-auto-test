@@ -1,5 +1,7 @@
 import { BrowserRouter, Route, Routes } from 'react-router';
 import { Alert } from './components/ui';
+import { FlowPage } from './features/flows/FlowPage';
+import { FlowsPage } from './features/flows/FlowsPage';
 import { RequestPage } from './features/requests/RequestPage';
 import { RunPage } from './features/runs/RunPage';
 import { RunsPage } from './features/runs/RunsPage';
@@ -16,6 +18,8 @@ export function AppRoutes() {
         <Route path="r/:requestId/load" element={<RequestPage mode="load" />} />
         <Route path="runs" element={<RunsPage />} />
         <Route path="runs/:runId" element={<RunPage />} />
+        <Route path="flows" element={<FlowsPage />} />
+        <Route path="flows/:flowId" element={<FlowPage />} />
       </Route>
       <Route
         path="*"

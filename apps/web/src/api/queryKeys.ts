@@ -17,5 +17,10 @@ export const qk = {
     f ? (['ws', ws, 'runs', f] as const) : (['ws', ws, 'runs'] as const),
   run: (ws: number, id: string) => ['ws', ws, 'run', id] as const,
   runMetrics: (ws: number, id: string) => ['ws', ws, 'run', id, 'metrics'] as const,
+  runSteps: (ws: number, id: string) => ['ws', ws, 'run', id, 'steps'] as const,
+  runStep: (ws: number, id: string, nodeId: string) =>
+    ['ws', ws, 'run', id, 'steps', nodeId] as const,
+  flows: (ws: number) => ['ws', ws, 'flows'] as const,
+  flow: (ws: number, id: number) => ['ws', ws, 'flow', id] as const,
   runLogs: (ws: number, id: string) => ['ws', ws, 'run', id, 'logs'] as const,
 };

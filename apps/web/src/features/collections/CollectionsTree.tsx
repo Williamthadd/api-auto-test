@@ -26,6 +26,7 @@ import {
   type FolderNode,
   type TreeIndex,
 } from '../../lib/tree';
+import { readTreeDrag, TREE_DRAG_TYPE, type TreeDragItem } from '../../lib/treeDrag';
 import { useWorkspaceUI } from '../../store/workspace-ui';
 import { methodClass } from '../requests/methods';
 import { CurlExportDialog } from '../requests/CurlExportDialog';
@@ -33,13 +34,6 @@ import { curlAuthNote } from '../requests/curlAuthNote';
 import { cleanSpec, newRequestSpec, specOf } from '../requests/requestSpec';
 import { useAuthProfiles, useCanEdit, useTree } from '../workspace/hooks';
 import { ImportDialog } from './ImportDialog';
-
-const DRAG_TYPE = 'application/x-aat-tree-item';
-
-interface DragItem {
-  kind: 'folder' | 'request';
-  id: number;
-}
 
 type Dialog =
   | { type: 'new-folder'; parentId: number | null }
@@ -50,16 +44,6 @@ type Dialog =
   | { type: 'replace'; request: RequestSummary }
   | { type: 'export'; spec: RequestSpec; authNote: string | undefined }
   | null;
-
-function readDrag(e: DragEvent): DragItem | null {
-  try {
-    const v = JSON.parse(e.dataTransfer.getData(DRAG_TYPE)) as unknown;
-    if (typeof v === 'object' && v !== null && 'kind' in v && 'id' in v) return v as DragItem;
-  } catch {
-    // not ours
-  }
-  return null;
-}
 
 /** Sidebar: folders and requests, with create/rename/duplicate/move/delete and drag-and-drop. */
 export function CollectionsTree({ workspaceId }: { workspaceId: number }) {
@@ -125,7 +109,7 @@ export function CollectionsTree({ workspaceId }: { workspaceId: number }) {
     e.preventDefault();
     e.stopPropagation();
     setDropHint(null);
-    const item = readDrag(e);
+    const item = readTreeDrag(e);
     if (!item || !index) return;
     if (item.kind === 'folder') {
       if (target.kind !== 'folder') return;
@@ -153,12 +137,12 @@ export function CollectionsTree({ workspaceId }: { workspaceId: number }) {
   if (tree.error) return <ErrorAlert error={tree.error} className="m-2" />;
   if (!index) return null;
 
-  const dragProps = (item: DragItem) =>
+  const dragProps = (item: TreeDragItem) =>
     canEdit
       ? {
           draggable: true,
           onDragStart: (e: DragEvent) => {
-            e.dataTransfer.setData(DRAG_TYPE, JSON.stringify(item));
+            e.dataTransfer.setData(TREE_DRAG_TYPE, JSON.stringify(item));
             e.dataTransfer.effectAllowed = 'move';
           },
         }
@@ -169,7 +153,7 @@ export function CollectionsTree({ workspaceId }: { workspaceId: number }) {
       <div
         {...dragProps({ kind: 'request', id: r.id })}
         onDragOver={(e) => {
-          if (canEdit && e.dataTransfer.types.includes(DRAG_TYPE)) {
+          if (canEdit && e.dataTransfer.types.includes(TREE_DRAG_TYPE)) {
             e.preventDefault();
             setDropHint(`r${String(r.id)}`);
           }
@@ -254,7 +238,7 @@ export function CollectionsTree({ workspaceId }: { workspaceId: number }) {
         <div
           {...dragProps({ kind: 'folder', id: c.id })}
           onDragOver={(e) => {
-            if (canEdit && e.dataTransfer.types.includes(DRAG_TYPE)) {
+            if (canEdit && e.dataTransfer.types.includes(TREE_DRAG_TYPE)) {
               e.preventDefault();
               setDropHint(`c${String(c.id)}`);
             }

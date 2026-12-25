@@ -12,6 +12,7 @@ function run(id: string, over: Partial<Run> = {}): Run {
     kind: 'load',
     status: 'passed',
     requestId: 1,
+    flowId: null,
     environmentId: 1,
     loadProfileId: null,
     targetHost: '127.0.0.1',

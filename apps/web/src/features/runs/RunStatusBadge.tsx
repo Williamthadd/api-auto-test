@@ -1,4 +1,4 @@
-import type { RunStatus } from '../../api/types';
+import type { RunKind, RunStatus } from '../../api/types';
 import { Badge, type Tone } from '../../components/ui';
 
 const tone: Record<RunStatus, Tone> = {
@@ -19,6 +19,8 @@ const label: Record<RunStatus, string> = {
   error: 'Error',
 };
 
-export function RunStatusBadge({ status }: { status: RunStatus }) {
-  return <Badge tone={tone[status]}>{label[status]}</Badge>;
+export function RunStatusBadge({ status, kind }: { status: RunStatus; kind?: RunKind }) {
+  // Only load tests have thresholds; a flow fails when one of its steps does.
+  const text = status === 'failed' && kind === 'flow' ? 'Failed' : label[status];
+  return <Badge tone={tone[status]}>{text}</Badge>;
 }

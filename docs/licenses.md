@@ -38,5 +38,6 @@ The project's own license has not been chosen yet. That is the repository owner'
 | react-router | MIT | web routing |
 | Recharts | MIT | live charts |
 | Monaco editor (monaco-editor) | MIT | script editor (bundled, no CDN) |
+| React Flow (@xyflow/react) | MIT | automation canvas |
 | esbuild (Go package `github.com/evanw/esbuild`) | MIT | parsing hooks scripts before they run |
 | coder/websocket | ISC | API and testbed WebSocket support |

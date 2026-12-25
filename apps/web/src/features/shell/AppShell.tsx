@@ -32,6 +32,9 @@ import {
 } from '../workspace/hooks';
 import type { StoredRequest } from '../../api/types';
 
+const navClass = ({ isActive }: { isActive: boolean }) =>
+  `rounded-md px-2.5 py-1 ${isActive ? 'bg-zinc-200 font-medium dark:bg-zinc-800' : 'text-zinc-600 hover:bg-zinc-100 dark:text-zinc-400 dark:hover:bg-zinc-800'}`;
+
 /** Layout for /w/:workspaceId/*: top bar, collections sidebar, request tabs and the page. */
 export function AppShell() {
   const ws = useWorkspaceId();
@@ -95,13 +98,11 @@ export function AppShell() {
           }}
         />
         <nav aria-label="Main" className="flex gap-1 text-sm">
-          <NavLink
-            to={`/w/${String(ws)}/runs`}
-            className={({ isActive }) =>
-              `rounded-md px-2.5 py-1 ${isActive ? 'bg-zinc-200 font-medium dark:bg-zinc-800' : 'text-zinc-600 hover:bg-zinc-100 dark:text-zinc-400 dark:hover:bg-zinc-800'}`
-            }
-          >
+          <NavLink to={`/w/${String(ws)}/runs`} className={navClass}>
             Runs
+          </NavLink>
+          <NavLink to={`/w/${String(ws)}/flows`} className={navClass}>
+            Automation
           </NavLink>
         </nav>
         <div className="ml-auto flex items-center gap-3">
@@ -417,9 +418,11 @@ function RequestTabs({ workspaceId }: { workspaceId: number }) {
   );
 }
 
-/** Warns before leaving the page while any request has unsaved edits (drafts live in memory). */
+/** Warns before leaving the page while anything has unsaved edits (drafts live in memory). */
 function useUnsavedChangesGuard() {
-  const hasDrafts = useWorkspaceUI((s) => Object.keys(s.drafts).length > 0);
+  const hasDrafts = useWorkspaceUI(
+    (s) => Object.keys(s.drafts).length > 0 || Object.keys(s.flowDrafts).length > 0,
+  );
   useEffect(() => {
     if (!hasDrafts) return;
     const onBeforeUnload = (e: BeforeUnloadEvent) => {

@@ -31,6 +31,7 @@ const baseRun: Run = {
   kind: 'load',
   status: 'running',
   requestId: 4,
+  flowId: null,
   environmentId: 1,
   loadProfileId: null,
   targetHost: '127.0.0.1',

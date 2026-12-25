@@ -1,3 +1,5 @@
+/* React Flow's styles (layer xyflow, loaded with the automation canvas) come before utilities. */
+@layer theme, base, xyflow, components, utilities;
 @import 'tailwindcss';
 
 /* Dark mode follows the `dark` class on <html> (set by store/theme.ts). */
@@ -7,4 +9,13 @@
   body {
     @apply bg-zinc-50 text-zinc-900 antialiased dark:bg-zinc-950 dark:text-zinc-100;
   }
+}
+
+/* The canvas follows the app's theme (<html> has the color-scheme), not the operating system's. */
+.react-flow {
+  --xy-edge-stroke: var(--color-zinc-400);
+  color-scheme: inherit;
+}
+.dark .react-flow {
+  --xy-edge-stroke: var(--color-zinc-500);
 }
