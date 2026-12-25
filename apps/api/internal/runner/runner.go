@@ -26,6 +26,10 @@ type Spec struct {
 	// passed to OnPoint while the run progresses.
 	MetricsFile string
 	OnPoint     func(k6out.Point)
+	// ConsoleFile, when set, is tailed too: every line of console output is passed
+	// to OnConsole as it is written. Lines are only valid during the call.
+	ConsoleFile string
+	OnConsole   func(line []byte)
 }
 
 // Result is the outcome of a run.
@@ -99,19 +103,27 @@ func (l *Local) Run(ctx context.Context, spec Spec) (Result, error) {
 		close(exited)
 	}()
 
-	tailDone := make(chan error, 1)
-	if spec.MetricsFile != "" && spec.OnPoint != nil {
+	tail := func(file string, every time.Duration, fn func([]byte)) <-chan error {
+		done := make(chan error, 1)
+		if file == "" || fn == nil {
+			done <- nil
+			return done
+		}
 		go func() {
-			tailDone <- k6out.Tail(context.WithoutCancel(ctx), filepath.Join(spec.Dir, spec.MetricsFile), exited, 250*time.Millisecond,
-				func(line []byte) {
-					if p, ok := k6out.ParseLine(line); ok {
-						spec.OnPoint(p)
-					}
-				})
+			done <- k6out.Tail(context.WithoutCancel(ctx), filepath.Join(spec.Dir, file), exited, every, fn)
 		}()
-	} else {
-		tailDone <- nil
+		return done
 	}
+	var onMetric func([]byte)
+	if spec.OnPoint != nil {
+		onMetric = func(line []byte) {
+			if p, ok := k6out.ParseLine(line); ok {
+				spec.OnPoint(p)
+			}
+		}
+	}
+	metricsDone := tail(spec.MetricsFile, 250*time.Millisecond, onMetric)
+	consoleDone := tail(spec.ConsoleFile, 100*time.Millisecond, spec.OnConsole)
 
 	var res Result
 	timeout := spec.Timeout
@@ -139,8 +151,12 @@ func (l *Local) Run(ctx context.Context, spec Spec) (Result, error) {
 		stop()
 	}
 	err := <-waitErr
-	if terr := <-tailDone; terr != nil {
-		return res, fmt.Errorf("read k6 metrics: %w", terr)
+	metricsErr, consoleErr := <-metricsDone, <-consoleDone
+	if metricsErr != nil {
+		return res, fmt.Errorf("read k6 metrics: %w", metricsErr)
+	}
+	if consoleErr != nil {
+		return res, fmt.Errorf("read k6 console output: %w", consoleErr)
 	}
 	res.Duration = time.Since(start)
 	res.Stderr = stderr.String()

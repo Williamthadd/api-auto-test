@@ -405,10 +405,10 @@ func (s *Service) RunSteps(ctx context.Context, a domain.Actor, publicID string)
 	for i, r := range rows {
 		out[i] = domain.RunStep{
 			Seq: r.Seq, NodeID: r.NodeID, Name: r.Name, Method: r.Method,
-			Status:     domain.SettledStep(domain.StepStatus(r.Status), domain.RunStatus(run.Status)),
+			Status:     domain.StepStatus(r.Status),
 			HTTPStatus: httpStatusPtr(r.HttpStatus.Valid, r.HttpStatus.Int16), Attempts: r.Attempts, DurationMs: r.DurationMs,
 			Error: r.ErrorMessage.String,
-		}
+		}.Settled(domain.RunStatus(run.Status))
 	}
 	return out, nil
 }
@@ -425,10 +425,10 @@ func (s *Service) RunStep(ctx context.Context, a domain.Actor, publicID, nodeID 
 	}
 	out := domain.RunStepDetail{RunStep: domain.RunStep{
 		Seq: r.Seq, NodeID: r.NodeID, Name: r.Name, Method: r.Method,
-		Status:     domain.SettledStep(domain.StepStatus(r.Status), domain.RunStatus(run.Status)),
+		Status:     domain.StepStatus(r.Status),
 		HTTPStatus: httpStatusPtr(r.HttpStatus.Valid, r.HttpStatus.Int16), Attempts: r.Attempts, DurationMs: r.DurationMs,
 		Error: r.ErrorMessage.String,
-	}, StepDetail: domain.NewStepDetail()}
+	}.Settled(domain.RunStatus(run.Status)), StepDetail: domain.NewStepDetail()}
 	if r.Detail.Valid() {
 		if err := json.Unmarshal(r.Detail, &out.StepDetail); err != nil {
 			return domain.RunStepDetail{}, fmt.Errorf("decode step %d of %s: %w", r.Seq, publicID, err)

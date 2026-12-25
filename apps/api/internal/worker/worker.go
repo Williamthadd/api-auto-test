@@ -34,6 +34,7 @@ type Config struct {
 	ID             string
 	LoadSlots      int
 	DebugSlots     int
+	FlowSlots      int
 	WorkDir        string // parent of per-run directories
 	EngineDir      string // k6/engine
 	BlockedCIDRs   []string
@@ -80,8 +81,10 @@ func (w *Worker) Run(ctx context.Context) error {
 	if err := os.MkdirAll(w.cfg.WorkDir, 0o700); err != nil {
 		return fmt.Errorf("create work dir: %w", err)
 	}
-	if _, err := os.Stat(filepath.Join(w.cfg.EngineDir, runplan.EntryFile)); err != nil {
-		return fmt.Errorf("engine not found in %s (set ENGINE_DIR): %w", w.cfg.EngineDir, err)
+	for _, f := range []string{runplan.EntryFile, runplan.FlowFile} {
+		if _, err := os.Stat(filepath.Join(w.cfg.EngineDir, f)); err != nil {
+			return fmt.Errorf("engine not found in %s (set ENGINE_DIR): %w", w.cfg.EngineDir, err)
+		}
 	}
 	var wg sync.WaitGroup
 	for range max(w.cfg.LoadSlots, 1) {
@@ -89,6 +92,9 @@ func (w *Worker) Run(ctx context.Context) error {
 	}
 	for range max(w.cfg.DebugSlots, 1) {
 		wg.Go(func() { w.loop(ctx, domain.RunKindDebug) })
+	}
+	for range max(w.cfg.FlowSlots, 1) {
+		wg.Go(func() { w.loop(ctx, domain.RunKindFlow) })
 	}
 	wg.Go(func() { w.reap(ctx) })
 	wg.Wait()
@@ -187,18 +193,50 @@ func (w *Worker) publishStatus(ctx context.Context, job *service.RunJob, st doma
 	_ = w.q.Publish(ctx, job.PublicID, domain.RunEvent{Type: "status", Run: &run})
 }
 
+// hooksFile is a user's hooks module and where it goes in the run directory.
+type hooksFile struct {
+	path   string
+	script string
+	owner  string // the request it belongs to, for error messages (flows)
+}
+
+// hooksFiles lists the scripts of a run. main.js always imports hooks.js, so
+// load tests and debug sends get one even without a script.
+func hooksFiles(job *service.RunJob) []hooksFile {
+	if job.Flow == nil {
+		script := ""
+		if s := job.Request.Request.HooksScript; s != nil {
+			script = *s
+		}
+		return []hooksFile{{path: runplan.HooksFile, script: script}}
+	}
+	var out []hooksFile
+	for i, st := range job.Flow.Steps {
+		if s := st.Request.HooksScript; s != nil {
+			out = append(out, hooksFile{path: runplan.StepHooksFile(i), script: *s, owner: st.Request.Name})
+		}
+	}
+	return out
+}
+
 // prepareDir creates the isolated run directory with the engine, config, hooks
 // and dataset.
 //
-// script is the user's hooks module and is written verbatim (so error line
-// numbers match the editor). It is checked again here, even though the API
-// checked it before queueing: the worker does not trust stored data, and an
-// import of anything but a k6 built-in module would make k6 fetch code
-// through its module loader, which the target guard does not cover.
-func (w *Worker) prepareDir(dir string, plan runplan.Plan, script string, dataset []byte) error {
-	if issues := scriptcheck.Check(script); len(issues) > 0 {
-		first := issues[0]
-		return fmt.Errorf("the hooks script was refused (line %d:%d): %s", first.Line, first.Column, first.Message)
+// Hooks modules are written verbatim (so error line numbers match the editor).
+// They are checked again here, even though the API checked them before queueing:
+// the worker does not trust stored data, and an import of anything but a k6
+// built-in module would make k6 fetch code through its module loader, which the
+// target guard does not cover.
+func (w *Worker) prepareDir(dir string, plan runplan.Plan, hooks []hooksFile, dataset []byte) error {
+	for _, h := range hooks {
+		if issues := scriptcheck.Check(h.script); len(issues) > 0 {
+			first := issues[0]
+			what := "the hooks script"
+			if h.owner != "" {
+				what = fmt.Sprintf("the hooks script of %q", h.owner)
+			}
+			return fmt.Errorf("%s was refused (line %d:%d): %s", what, first.Line, first.Column, first.Message)
+		}
 	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return fmt.Errorf("create run dir: %w", err)
@@ -232,13 +270,18 @@ func (w *Worker) prepareDir(dir string, plan runplan.Plan, script string, datase
 	if err := os.WriteFile(filepath.Join(dir, runplan.ConfigFile), plan.Config, 0o600); err != nil {
 		return fmt.Errorf("write config: %w", err)
 	}
-	// main.js always imports hooks.js: an empty module when the request has no script.
-	hooks := script
-	if strings.TrimSpace(hooks) == "" {
-		hooks = "// no hooks\nexport {};\n"
-	}
-	if err := os.WriteFile(filepath.Join(dir, runplan.HooksFile), []byte(hooks), 0o600); err != nil {
-		return fmt.Errorf("write hooks: %w", err)
+	for _, h := range hooks {
+		script := h.script
+		if strings.TrimSpace(script) == "" {
+			script = "// no hooks\nexport {};\n"
+		}
+		path := filepath.Join(dir, h.path)
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			return fmt.Errorf("create hooks dir: %w", err)
+		}
+		if err := os.WriteFile(path, []byte(script), 0o600); err != nil {
+			return fmt.Errorf("write hooks: %w", err)
+		}
 	}
 	if dataset != nil {
 		if err := os.WriteFile(filepath.Join(dir, runplan.DatasetFile), dataset, 0o600); err != nil {
@@ -271,10 +314,17 @@ func (l *liveAggregator) flush(all bool) []domain.MetricSample {
 	return l.agg.Flush(all)
 }
 
-// execute runs k6 for a claimed job and computes the outcome.
-func (w *Worker) execute(ctx context.Context, job *service.RunJob) (service.RunOutcome, *domain.DebugResult) {
-	fail := func(msg string) (service.RunOutcome, *domain.DebugResult) {
-		return service.RunOutcome{Status: domain.RunError, Error: msg}, nil
+// buildPlan turns a claimed job into a k6 invocation.
+func (w *Worker) buildPlan(job *service.RunJob) (runplan.Plan, error) {
+	if job.Kind == domain.RunKindFlow {
+		if job.Flow == nil {
+			return runplan.Plan{}, errors.New("the flow run has no steps")
+		}
+		return runplan.BuildFlow(runplan.FlowInputs{
+			Base: job.Request, Flow: *job.Flow, EnvSecrets: job.EnvSecrets, AuthSecrets: job.FlowAuthSecrets,
+			BlockedCIDRs: w.cfg.BlockedCIDRs, LoopbackIP: w.cfg.LoopbackIP, MaxBody: w.cfg.Limits.MaxDebugBodyBytes + 4096, // masked, then cut
+			MaxRunDuration: w.cfg.MaxRunDuration, UserAgent: w.cfg.UserAgent,
+		})
 	}
 	in := runplan.Inputs{
 		Mode: job.Kind, Request: job.Request, Load: job.Load, EnvSecrets: job.EnvSecrets, Auth: job.AuthSecrets,
@@ -286,7 +336,15 @@ func (w *Worker) execute(ctx context.Context, job *service.RunJob) (service.RunO
 	if d := job.Request.Debug; d != nil {
 		in.DryRun, in.Iterations = d.DryRun, d.Iterations
 	}
-	plan, err := runplan.Build(in)
+	return runplan.Build(in)
+}
+
+// execute runs k6 for a claimed job and computes the outcome.
+func (w *Worker) execute(ctx context.Context, job *service.RunJob) (service.RunOutcome, *domain.DebugResult) {
+	fail := func(msg string) (service.RunOutcome, *domain.DebugResult) {
+		return service.RunOutcome{Status: domain.RunError, Error: msg}, nil
+	}
+	plan, err := w.buildPlan(job)
 	if err != nil {
 		return fail(err.Error())
 	}
@@ -297,11 +355,7 @@ func (w *Worker) execute(ctx context.Context, job *service.RunJob) (service.RunO
 			w.logger.Warn("could not remove run dir", "dir", dir, "error", err)
 		}
 	}()
-	script := ""
-	if s := job.Request.Request.HooksScript; s != nil {
-		script = *s
-	}
-	if err := w.prepareDir(dir, plan, script, job.DatasetRows); err != nil {
+	if err := w.prepareDir(dir, plan, hooksFiles(job), job.DatasetRows); err != nil {
 		return fail(err.Error())
 	}
 
@@ -367,6 +421,14 @@ func (w *Worker) execute(ctx context.Context, job *service.RunJob) (service.RunO
 	if job.Kind == domain.RunKindLoad {
 		spec.MetricsFile, spec.OnPoint = runplan.MetricsFile, live.add
 	}
+	var flow *flowRecorder
+	if job.Kind == domain.RunKindFlow {
+		flow = newFlowRecorder(*job.Flow, red, w.cfg.Limits.MaxDebugBodyBytes, w.cfg.Limits.MaxRunLogLines,
+			func(step domain.RunStep, detail *domain.StepDetail) {
+				w.recordStep(context.WithoutCancel(ctx), job, step, detail)
+			})
+		spec.ConsoleFile, spec.OnConsole = runplan.ConsoleFile, flow.line
+	}
 	res, runErr := w.runner.Run(runCtx, spec)
 	close(bgDone)
 	bg.Wait()
@@ -394,11 +456,16 @@ func (w *Worker) execute(ctx context.Context, job *service.RunJob) (service.RunO
 	// Console output: script/engine logs and debug events.
 	var debugEvents []k6out.DebugEvent
 	var logs []k6out.ConsoleLine
-	if f, err := os.Open(filepath.Join(dir, runplan.ConsoleFile)); err == nil { //nolint:gosec // inside run dir
+	if flow != nil {
+		logs = flow.logs // read while k6 ran
+	} else if f, err := os.Open(filepath.Join(dir, runplan.ConsoleFile)); err == nil { //nolint:gosec // inside run dir
 		logs, debugEvents, _ = k6out.ReadConsole(f, runplan.DebugPrefix)
 		_ = f.Close()
 	}
 	out.LogLinesDropped = w.storeLogs(ctx, job, logs, red)
+	if flow != nil {
+		out.LogLinesDropped += flow.dropped
+	}
 
 	switch {
 	case aborted.Load():
@@ -409,6 +476,8 @@ func (w *Worker) execute(ctx context.Context, job *service.RunJob) (service.RunO
 		out.Status, out.Error = domain.RunError, red.String(runErr.Error())
 	case res.TimedOut:
 		out.Status, out.Error = domain.RunError, fmt.Sprintf("the run exceeded its time limit of %s", plan.Timeout)
+	case res.ExitCode == 0 && flow != nil:
+		out.Status, out.Error = flow.outcome(runplan.FlowTimeLimit(*job.Flow, w.cfg.MaxRunDuration))
 	case res.ExitCode == 0:
 		out.Status = domain.RunPassed
 	case res.ExitCode == 99:

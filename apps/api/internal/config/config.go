@@ -77,6 +77,7 @@ type Config struct {
 	WorkDir            string // RUN_WORK_DIR: parent of per-run temp dirs
 	WorkerLoadSlots    int    // concurrent load runs per worker
 	WorkerDebugSlots   int    // concurrent debug sends per worker
+	WorkerFlowSlots    int    // concurrent automation flow runs per worker
 	DebugTimeout       time.Duration
 	MaxRunDuration     time.Duration
 }
@@ -291,6 +292,7 @@ func FromLookup(lookup LookupFunc) (Config, error) {
 	}{
 		{"WORKER_LOAD_SLOTS", &cfg.WorkerLoadSlots, 5, 64},
 		{"WORKER_DEBUG_SLOTS", &cfg.WorkerDebugSlots, 4, 64},
+		{"WORKER_FLOW_SLOTS", &cfg.WorkerFlowSlots, 3, 64},
 	} {
 		v, err := parsePositiveInt(get(n.name), n.name, n.def)
 		if err == nil && v > n.max {

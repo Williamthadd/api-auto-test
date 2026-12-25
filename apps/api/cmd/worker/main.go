@@ -90,7 +90,7 @@ func run() error {
 	id := workerID()
 	svc := service.New(repository.NewStore(db), cfg.Keyring, cfg.Limits, logger)
 	w := worker.New(worker.Config{
-		ID: id, LoadSlots: cfg.WorkerLoadSlots, DebugSlots: cfg.WorkerDebugSlots,
+		ID: id, LoadSlots: cfg.WorkerLoadSlots, DebugSlots: cfg.WorkerDebugSlots, FlowSlots: cfg.WorkerFlowSlots,
 		WorkDir: cfg.WorkDir, EngineDir: engineDir, BlockedCIDRs: g.BlockedCIDRs(), LoopbackIP: loopbackIP, Limits: cfg.Limits,
 		DebugTimeout: cfg.DebugTimeout, MaxRunDuration: cfg.MaxRunDuration,
 		UserAgent: "api-auto-test/" + version.Get().Version + " (k6)",
@@ -119,7 +119,7 @@ func run() error {
 	}()
 
 	logger.Info("worker started", "worker_id", id, "version", version.Get().Version, "k6", k6Path, "k6_version", k6Version,
-		"load_slots", cfg.WorkerLoadSlots, "debug_slots", cfg.WorkerDebugSlots, "allow_private_targets", cfg.AllowPrivateTargets)
+		"load_slots", cfg.WorkerLoadSlots, "debug_slots", cfg.WorkerDebugSlots, "flow_slots", cfg.WorkerFlowSlots, "allow_private_targets", cfg.AllowPrivateTargets)
 	err = w.Run(ctx)
 
 	rctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)

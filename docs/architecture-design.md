@@ -220,7 +220,7 @@ Dequeue id (BRPOP)
 Because a claim is an atomic conditional update, a duplicated queue entry is harmless.
 
 **Concurrency.** Each worker runs `WORKER_LOAD_SLOTS` load tests (default 5) and
-`WORKER_DEBUG_SLOTS` debug sends (default 4) in separate slots, so a long load test never delays a
+`WORKER_DEBUG_SLOTS` debug sends (default 4) and `WORKER_FLOW_SLOTS` flow runs (default 3) in separate slots, so a long load test never delays a
 Send. A workspace may have `maxConcurrentRuns` load tests active (default 5). Runs are isolated by
 their own directory and k6 process, and k6's REST port is disabled to avoid clashes.
 
@@ -325,7 +325,7 @@ startup. Required connection strings have no defaults.
 | Web and auth | `CORS_ALLOWED_ORIGINS`, `AUTH_MODE`, `RATE_LIMIT_RPS`, `RATE_LIMIT_BURST` |
 | Encryption | `APP_ENCRYPTION_KEY`, `APP_ENCRYPTION_KEY_VERSION`, `APP_ENCRYPTION_PREVIOUS_KEYS` |
 | Safety | `ALLOW_PRIVATE_TARGETS`, `REQUIRE_TARGET_ALLOWLIST`, `RUNS_DISABLED`, `GUARD_BLOCKED_CIDRS` |
-| Worker | `K6_BIN`, `ENGINE_DIR`, `RUN_WORK_DIR`, `WORKER_LOAD_SLOTS`, `WORKER_DEBUG_SLOTS`, `DEBUG_TIMEOUT`, `MAX_RUN_DURATION` |
+| Worker | `K6_BIN`, `ENGINE_DIR`, `RUN_WORK_DIR`, `WORKER_LOAD_SLOTS`, `WORKER_DEBUG_SLOTS`, `WORKER_FLOW_SLOTS`, `DEBUG_TIMEOUT`, `MAX_RUN_DURATION` |
 | Limits | `MAX_REQUEST_BODY_BYTES`, `MAX_DATASET_BYTES`, `MAX_SCRIPT_BYTES`, `MAX_STORED_BODY_BYTES`, `MAX_WS_PAYLOAD_BYTES`, `MAX_DEBUG_BODY_BYTES`, `MAX_DEBUG_BINARY_BYTES`, `MAX_RUN_LOG_LINES` |
 
 ## 11. Deployment and operations

@@ -416,6 +416,15 @@ type FlowRunCounts struct {
 	Skipped int `json:"skipped"`
 }
 
+// Settled returns the step as it should be shown for a run with status run.
+func (s RunStep) Settled(run RunStatus) RunStep {
+	if s.Status == StepRunning && run.Terminal() {
+		s.Error = "the run ended before this step finished"
+	}
+	s.Status = SettledStep(s.Status, run)
+	return s
+}
+
 // SettledStep returns the status to show for a step of a run with status run:
 // a run that ended early (aborted, worker lost) leaves steps behind that never
 // ran or never finished.

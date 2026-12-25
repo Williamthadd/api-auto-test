@@ -98,11 +98,12 @@ export function responseView(raw) {
  *   secret(name) secret lookup (AAT_SECRET_*), undefined when missing
  *   log(text)    captured log line
  *   onError(e)   called with every ScriptError (counts script_errors, logs it)
+ *   vars         where ctx.setVar stores variables (flows share one object between steps)
  * }
  */
 export function createScripting(deps) {
   const { hooks } = deps;
-  const vuVars = {}; // VU-scoped; changed only through ctx.setVar
+  const vuVars = deps.vars || {}; // VU-scoped; changed only through ctx.setVar
   const env = Object.freeze({ ...(deps.env || {}) });
 
   const has = (name) => typeof hooks[name] === 'function';

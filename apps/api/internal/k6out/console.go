@@ -36,34 +36,43 @@ func ReadConsole(r io.Reader, debugPrefix string) (logs []ConsoleLine, debug []D
 	sc := bufio.NewScanner(r)
 	sc.Buffer(make([]byte, 64<<10), maxLineBytes)
 	for sc.Scan() {
-		line := bytes.TrimSpace(sc.Bytes())
-		if len(line) == 0 {
-			continue
+		log, ev := ParseConsoleLine(sc.Bytes(), debugPrefix)
+		if ev != nil {
+			debug = append(debug, *ev)
+		} else if log != nil {
+			logs = append(logs, *log)
 		}
-		var raw struct {
-			Level string    `json:"level"`
-			Msg   string    `json:"msg"`
-			Time  time.Time `json:"time"`
-		}
-		if json.Unmarshal(line, &raw) != nil {
-			// Not JSON (e.g. a plain-format line): keep it verbatim.
-			logs = append(logs, ConsoleLine{Level: "info", Message: string(line)})
-			continue
-		}
-		if rest, ok := strings.CutPrefix(raw.Msg, debugPrefix); ok {
-			var ev DebugEvent
-			if json.Unmarshal([]byte(rest), &ev) == nil && ev.Type != "" {
-				debug = append(debug, ev)
-				continue
-			}
-		}
-		lvl := raw.Level
-		if lvl == "" {
-			lvl = "info"
-		}
-		logs = append(logs, ConsoleLine{Level: lvl, Message: raw.Msg, Time: raw.Time})
 	}
 	return logs, debug, sc.Err()
+}
+
+// ParseConsoleLine parses one line of console output into either a log line or
+// a debug event; both are nil for an empty line.
+func ParseConsoleLine(line []byte, debugPrefix string) (*ConsoleLine, *DebugEvent) {
+	line = bytes.TrimSpace(line)
+	if len(line) == 0 {
+		return nil, nil
+	}
+	var raw struct {
+		Level string    `json:"level"`
+		Msg   string    `json:"msg"`
+		Time  time.Time `json:"time"`
+	}
+	if json.Unmarshal(line, &raw) != nil {
+		// Not JSON (e.g. a plain-format line): keep it verbatim.
+		return &ConsoleLine{Level: "info", Message: string(line)}, nil
+	}
+	if rest, ok := strings.CutPrefix(raw.Msg, debugPrefix); ok {
+		var ev DebugEvent
+		if json.Unmarshal([]byte(rest), &ev) == nil && ev.Type != "" {
+			return nil, &ev
+		}
+	}
+	lvl := raw.Level
+	if lvl == "" {
+		lvl = "info"
+	}
+	return &ConsoleLine{Level: lvl, Message: raw.Msg, Time: raw.Time}, nil
 }
 
 // StderrError extracts the most useful error message from k6's stderr

@@ -13,6 +13,7 @@ import (
 	"github.com/williamthadd/api-auto-test/apps/api/internal/k6out"
 	"github.com/williamthadd/api-auto-test/apps/api/internal/redact"
 	"github.com/williamthadd/api-auto-test/apps/api/internal/runplan"
+	"github.com/williamthadd/api-auto-test/apps/api/internal/service"
 )
 
 func testWorker(t *testing.T) *Worker {
@@ -24,12 +25,16 @@ func testWorker(t *testing.T) *Worker {
 	return New(Config{ID: "t", WorkDir: t.TempDir(), EngineDir: engine}, nil, nil, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
 }
 
+func oneScript(script string) []hooksFile {
+	return []hooksFile{{path: runplan.HooksFile, script: script}}
+}
+
 func TestPrepareDirWritesTheRunDirectory(t *testing.T) {
 	w := testWorker(t)
 	script := "// my hooks\nexport function beforeRequest(ctx) { return {}; }\n"
 	dataset := []byte(`[{"n":1}]`)
 	dir := filepath.Join(t.TempDir(), "run")
-	if err := w.prepareDir(dir, runplan.Plan{Config: []byte(`{"version":1}`)}, script, dataset); err != nil {
+	if err := w.prepareDir(dir, runplan.Plan{Config: []byte(`{"version":1}`)}, oneScript(script), dataset); err != nil {
 		t.Fatal(err)
 	}
 
@@ -70,7 +75,7 @@ func TestPrepareDirWritesAnEmptyModuleWithoutAScript(t *testing.T) {
 	w := testWorker(t)
 	for _, script := range []string{"", "  \n\t"} {
 		dir := filepath.Join(t.TempDir(), "run")
-		if err := w.prepareDir(dir, runplan.Plan{Config: []byte(`{}`)}, script, nil); err != nil {
+		if err := w.prepareDir(dir, runplan.Plan{Config: []byte(`{}`)}, oneScript(script), nil); err != nil {
 			t.Fatal(err)
 		}
 		b, _ := os.ReadFile(filepath.Join(dir, runplan.HooksFile))
@@ -95,7 +100,7 @@ func TestPrepareDirRefusesForbiddenScripts(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			dir := filepath.Join(t.TempDir(), "run")
-			err := w.prepareDir(dir, runplan.Plan{Config: []byte(`{}`)}, tt.script, nil)
+			err := w.prepareDir(dir, runplan.Plan{Config: []byte(`{}`)}, oneScript(tt.script), nil)
 			if err == nil || !strings.Contains(err.Error(), tt.want) {
 				t.Fatalf("err = %v, want it to mention %q", err, tt.want)
 			}
@@ -196,5 +201,31 @@ func TestBase64Len(t *testing.T) {
 		if got := base64Len(n); got != want {
 			t.Errorf("base64Len(%d) = %d, want %d", n, got, want)
 		}
+	}
+}
+
+func TestPrepareDirWritesOneScriptPerFlowStep(t *testing.T) {
+	w := testWorker(t)
+	script := "export function afterResponse(ctx) { ctx.setVar('a', 1); }\n"
+	bad := "import x from './flow.js';\n"
+	step := func(name string, s *string) domain.FlowRunStep {
+		return domain.FlowRunStep{Request: domain.RequestSpec{Name: name, HooksScript: s}}
+	}
+	job := &service.RunJob{Kind: domain.RunKindFlow, Flow: &domain.FlowRunSnapshot{Steps: []domain.FlowRunStep{step("plain", nil), step("scripted", &script)}}}
+	dir := filepath.Join(t.TempDir(), "run")
+	if err := w.prepareDir(dir, runplan.Plan{Config: []byte(`{}`)}, hooksFiles(job), nil); err != nil {
+		t.Fatal(err)
+	}
+	if b, err := os.ReadFile(filepath.Join(dir, "step-1", "hooks.js")); err != nil || string(b) != script {
+		t.Errorf("step-1/hooks.js = %q, %v", b, err)
+	}
+	for _, name := range []string{"step-0", runplan.HooksFile} {
+		if _, err := os.Stat(filepath.Join(dir, name)); err == nil {
+			t.Errorf("%s was written although that step has no script", name)
+		}
+	}
+	job.Flow.Steps = append(job.Flow.Steps, step("sneaky", &bad))
+	if err := w.prepareDir(filepath.Join(t.TempDir(), "run"), runplan.Plan{}, hooksFiles(job), nil); err == nil || !strings.Contains(err.Error(), `"sneaky" was refused`) {
+		t.Errorf("err = %v", err)
 	}
 }

@@ -658,3 +658,22 @@ are not rewritten.
 **D103. Flow runs have a daily limit of their own** (`max_flow_runs_per_day`, default 500). They send a
 handful of requests and are repeated often while a flow is being built, so counting them as load tests
 would use up that limit (50) within an hour. They do share the concurrency limit.
+
+**D104. A flow is one k6 process with one user and one iteration** (`k6/engine/flow.js`). Starting k6 for
+every step would cost about 0.3 s each and lose cookies, tokens and variables in between. Steps share the
+cookie jar, one login per auth profile, and the variables set by lines or by `ctx.setVar`. The engine
+prints a line when a step starts and ends; the worker follows the console file, so results are stored and
+shown while the flow is still running. k6 has one TLS setting per process, so one step with "skip TLS
+verification" switches verification off for the whole flow.
+
+**D105. Passed values are data.** They are set after templates are resolved, so `{{secret}}` inside a
+response is sent as text and never looked up. What a script returns still wins over a passed value. Large
+integers are kept digit for digit (`passing.js`), because `JSON.parse` rounds 64-bit ids. A value that is
+missing, null or empty fails the step before anything is sent, and so does a variable without a value: in
+a chain of requests a silent empty parameter would test, or change, the wrong thing.
+
+**D106. Flow results are stored, so credentials in them are scrubbed.** A Send is shown once; a flow run
+keeps every request and response. Besides the workspace's own secrets, token-like fields, headers, cookies
+and parameters are replaced by `***`, and their values are masked everywhere from the moment the engine
+first sees them, including in script logs. Field names decide what counts, so a harmless field called
+`sessionCount` is hidden too.

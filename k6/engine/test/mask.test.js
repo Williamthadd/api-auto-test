@@ -97,3 +97,74 @@ test('scrubSetCookie masks the value and keeps attributes', () => {
   assert.equal(scrubSetCookie('a=b'), 'a=***');
   assert.equal(scrubSetCookie(undefined), undefined);
 });
+
+import { isSecretName, scrubHeaders, scrubPairs, scrubUrl } from '../mask.js';
+
+test('scrubBody returns a body without credentials exactly as it was', () => {
+  const body = '{\n  "id": 12345678901234567890\n}';
+  assert.equal(scrubBody(body), body);
+});
+
+test('scrubPairs and scrubUrl mask token-like parameters', () => {
+  assert.equal(scrubPairs('user=ann&password=hunter2&empty&token='), 'user=ann&password=***&empty&token=');
+  assert.equal(scrubPairs('user%5Bpassword%5D=x&bad%=1'), 'user%5Bpassword%5D=***&bad%=1');
+  assert.equal(scrubUrl('https://x/a?api_key=k1&page=2#token=t'), 'https://x/a?api_key=***&page=2#token=t');
+  assert.equal(scrubUrl('https://x/a'), 'https://x/a');
+  assert.equal(scrubUrl(undefined), undefined);
+});
+
+test('scrubHeaders masks credentials and keeps the auth scheme and cookie names', () => {
+  assert.deepEqual(
+    scrubHeaders({
+      Authorization: ['Bearer abc.def'],
+      'X-Api-Key': ['k1'],
+      Cookie: ['sid=abc; theme=dark'],
+      'Set-Cookie': ['sid=abc; Path=/'],
+      Accept: ['application/json'],
+    }),
+    {
+      Authorization: ['Bearer ***'],
+      'X-Api-Key': ['***'],
+      Cookie: ['sid=***; theme=***'],
+      'Set-Cookie': ['sid=***; Path=/'],
+      Accept: ['application/json'],
+    },
+  );
+});
+
+test('isSecretName knows credentials from fields that describe them', () => {
+  for (const n of ['access_token', 'sessionId', 'X-API-Key', 'password']) assert.equal(isSecretName(n), true, n);
+  for (const n of ['token_type', 'expires_in', 'id', 'caseId']) assert.equal(isSecretName(n), false, n);
+});
+
+import { credentialsIn } from '../mask.js';
+
+test('credentialsIn finds tokens in every part of a message, and only those', () => {
+  const found = credentialsIn({
+    url: 'https://x/a?api_key=key%2F123456&page=20250101#token=ignored123',
+    headers: {
+      Authorization: 'Bearer header-token-1',
+      Cookie: ['sid=cookie-value-2; theme=dark'],
+      'Set-Cookie': 'sid=cookie-value-3; Path=/',
+      'X-Request-Id': 'request-id-4',
+    },
+    body: JSON.stringify({
+      token: 'body-token-5',
+      session: 'active', // too plain to mask everywhere
+      user: { password: 'pass word 6', refreshToken: ['nested-token-7'], id: 'user-id-8' },
+      expires_in: 3600,
+    }),
+  });
+  assert.deepEqual(found.sort(), [
+    'body-token-5',
+    'cookie-value-2',
+    'cookie-value-3',
+    'header-token-1',
+    'key/123456',
+    'nested-token-7',
+  ]);
+  assert.deepEqual(credentialsIn({ body: 'user=ann&password=hunter%212' }), ['hunter!2']);
+  assert.deepEqual(credentialsIn({ body: { password: 'multipart-9', file: { data: 'x' } } }), ['multipart-9']);
+  assert.deepEqual(credentialsIn({ body: '<html>password=nothing123</html>' }), []);
+  assert.deepEqual(credentialsIn({}), []);
+});

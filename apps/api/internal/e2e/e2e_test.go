@@ -147,7 +147,7 @@ func setup(t *testing.T, o options) *env {
 
 	engineDir, _ := filepath.Abs("../../../../k6/engine")
 	w := worker.New(worker.Config{
-		ID: "e2e-" + testutil.RandomSuffix(t), LoadSlots: 4, DebugSlots: 2, WorkDir: t.TempDir(), EngineDir: engineDir,
+		ID: "e2e-" + testutil.RandomSuffix(t), LoadSlots: 4, DebugSlots: 2, FlowSlots: 2, WorkDir: t.TempDir(), EngineDir: engineDir,
 		BlockedCIDRs: o.workerCIDRs, Limits: limits, DebugTimeout: 20 * time.Second, MaxRunDuration: 5 * time.Minute,
 		UserAgent: "api-auto-test-e2e", HeartbeatEvery: time.Second,
 	}, svc, q, &runner.Local{Binary: k6, Grace: 5 * time.Second}, logger)

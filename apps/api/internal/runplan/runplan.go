@@ -12,8 +12,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/williamthadd/api-auto-test/apps/api/internal/domain"
@@ -28,8 +30,12 @@ const (
 	ConsoleFile = "console.log"
 	SummaryFile = "summary.json"
 	EntryFile   = "main.js"
+	FlowFile    = "flow.js" // entry point of automation flows
 	DatasetFile = "dataset.json"
 )
+
+// StepHooksFile is where the script of step i of a flow goes.
+func StepHooksFile(i int) string { return fmt.Sprintf("step-%d/%s", i, HooksFile) }
 
 // DebugPrefix marks structured lines emitted by the engine in debug mode.
 const DebugPrefix = "__AAT_DEBUG__ "
@@ -137,26 +143,126 @@ func SupportsAuth(t domain.AuthType) bool { return slices.Contains(engineAuthTyp
 
 func seconds(n int) string { return strconv.Itoa(n) + "s" }
 
-// Build assembles the plan.
-func Build(in Inputs) (Plan, error) {
-	req := in.Request.Request
-	switch req.Protocol {
-	case domain.ProtocolREST:
-	case domain.ProtocolGraphQL:
-		// The default check for GraphQL: a 2xx status and no top-level errors field.
-		if len(req.Checks) == 0 {
-			req.Checks = []domain.Check{
-				{Type: domain.CheckStatusRange, Name: "status is 2xx", Min: 200, Max: 299},
-				{Type: domain.CheckGraphQLNoErrors},
-			}
+// secretEnv collects the k6 process environment and everything the redactor
+// has to mask. Secret values go nowhere else.
+type secretEnv struct {
+	env    []string
+	values []string
+	basics []redact.Basic
+}
+
+func newSecretEnv() *secretEnv { return &secretEnv{env: []string{"K6_NO_USAGE_REPORT=true"}} }
+
+func (s *secretEnv) add(name, value string) {
+	s.env = append(s.env, name+"="+value)
+	s.values = append(s.values, value)
+}
+
+// variables returns the environment's plain variables, and the names of the
+// process variables holding its secret ones.
+func (s *secretEnv) variables(e *domain.EnvironmentSnapshot, secrets map[string]string) (vars, secretVars map[string]string) {
+	vars, secretVars = map[string]string{}, map[string]string{}
+	if e == nil {
+		return vars, secretVars
+	}
+	maps.Copy(vars, e.Vars)
+	for i, k := range slices.Sorted(maps.Keys(secrets)) {
+		name := fmt.Sprintf("AAT_SECRET_V%d", i)
+		secretVars[k] = name
+		s.add(name, secrets[k])
+	}
+	return vars, secretVars
+}
+
+// auth converts an auth profile for the engine; its secrets become <prefix><n>.
+func (s *secretEnv) auth(a *domain.AuthSnapshot, secrets map[string]string, prefix string) (*EngineAuth, error) {
+	if a == nil || a.Type == domain.AuthTypeNone {
+		return nil, nil
+	}
+	if !SupportsAuth(a.Type) {
+		return nil, fmt.Errorf("auth type %s is not supported by the engine yet", a.Type)
+	}
+	ea := &EngineAuth{Type: a.Type, Config: a.Config, SecretEnv: map[string]string{}}
+	for i, k := range slices.Sorted(maps.Keys(secrets)) {
+		name := fmt.Sprintf("%s%d", prefix, i)
+		ea.SecretEnv[k] = name
+		s.add(name, secrets[k])
+	}
+	switch a.Type {
+	case domain.AuthTypeBasic, domain.AuthTypeDigest:
+		// Basic sends base64(user:pass); digest credentials travel in the URL.
+		var c domain.UsernameConfig
+		if err := json.Unmarshal(a.Config, &c); err == nil {
+			s.basics = append(s.basics, redact.Basic{Username: c.Username, Password: secrets["password"]})
 		}
-	case domain.ProtocolWebSocket:
+	case domain.AuthTypeOAuth2ClientCredentials, domain.AuthTypeOAuth2Password:
+		// Client authentication "basic" sends base64(clientId:clientSecret).
+		var c domain.OAuth2Config
+		if err := json.Unmarshal(a.Config, &c); err == nil {
+			s.basics = append(s.basics, redact.Basic{Username: c.ClientID, Password: secrets["clientSecret"]})
+		}
+	}
+	return ea, nil
+}
+
+// withDefaultChecks adds the default checks of GraphQL requests: a 2xx status
+// and no top-level errors field. (The engine itself defaults REST to 2xx.)
+func withDefaultChecks(req domain.RequestSpec) domain.RequestSpec {
+	if req.Protocol == domain.ProtocolGraphQL && len(req.Checks) == 0 {
+		req.Checks = []domain.Check{
+			{Type: domain.CheckStatusRange, Name: "status is 2xx", Min: 200, Max: 299},
+			{Type: domain.CheckGraphQLNoErrors},
+		}
+	}
+	return req
+}
+
+// k6Options are the options every run has.
+func k6Options(insecureSkipTLS bool, loopbackIP string) map[string]any {
+	o := map[string]any{
+		"summaryTrendStats":     TrendStats,
+		"insecureSkipTLSVerify": insecureSkipTLS,
+		"setupTimeout":          "60s",
+		"teardownTimeout":       "60s",
+	}
+	if loopbackIP != "" {
+		o["hosts"] = map[string]string{"localhost": loopbackIP, "127.0.0.1": loopbackIP}
+	}
+	return o
+}
+
+// k6Args is the k6 command line for entry. Security settings belong here: the
+// command line overrides whatever a script could put in its options.
+func k6Args(entry, userAgent string, blockedCIDRs []string, metrics bool) []string {
+	args := []string{
+		"run", "--quiet", "--no-color", "--no-usage-report",
+		"--address", "", // no REST API server (and no port clashes between runs)
+		"--log-format", "json",
+		"--console-output", ConsoleFile,
+		"--system-tags", strings.Join(SystemTags, ","),
+		"--include-system-env-vars=true", // the environment is built from scratch
+	}
+	if userAgent != "" {
+		args = append(args, "--user-agent", userAgent)
+	}
+	if metrics {
+		args = append(args, "--out", "json="+MetricsFile)
+	}
+	for _, c := range blockedCIDRs {
+		args = append(args, "--blacklist-ip", c)
+	}
+	return append(args, entry)
+}
+
+// Build assembles the plan of a load test or debug send.
+func Build(in Inputs) (Plan, error) {
+	req := withDefaultChecks(in.Request.Request)
+	switch req.Protocol {
+	case domain.ProtocolREST, domain.ProtocolGraphQL, domain.ProtocolWebSocket:
 	default:
 		return Plan{}, fmt.Errorf("protocol %s is not supported by the engine yet", req.Protocol)
 	}
-	env := []string{"K6_NO_USAGE_REPORT=true"}
-	var secretValues []string
-	var basics []redact.Basic
+	secrets := newSecretEnv()
 	maxBinary := in.MaxDebugBinary
 	if maxBinary <= 0 {
 		maxBinary = domain.DefaultMaxDebugBinaryBytes
@@ -166,68 +272,23 @@ func Build(in Inputs) (Plan, error) {
 	// editor); it does not belong in config.json as well.
 	req.HooksScript = nil
 	cfg := EngineConfig{
-		Version: 1, Mode: in.Mode, AuthTest: in.AuthTest && in.Mode == domain.RunKindDebug, Request: req, Vars: map[string]string{}, SecretVars: map[string]string{},
+		Version: 1, Mode: in.Mode, AuthTest: in.AuthTest && in.Mode == domain.RunKindDebug, Request: req,
 		Debug: EngineDebug{MaxBodyBytes: in.MaxDebugBody, MaxBinaryBytes: maxBinary, Send: !in.DryRun}, AllowedHosts: in.AllowedHosts,
 	}
 	if ds := in.Request.Dataset; ds != nil {
 		cfg.Dataset = &EngineDataset{Strategy: ds.Strategy, OnExhausted: ds.OnExhausted, Columns: ds.Columns, Rows: ds.Rows}
-		secretValues = append(secretValues, in.DatasetSecrets...)
+		secrets.values = append(secrets.values, in.DatasetSecrets...)
 	}
-	if e := in.Request.Environment; e != nil {
-		for k, v := range e.Vars {
-			cfg.Vars[k] = v
-		}
-		keys := slices.Sorted(mapKeys(in.EnvSecrets))
-		for i, k := range keys {
-			name := fmt.Sprintf("AAT_SECRET_V%d", i)
-			cfg.SecretVars[k] = name
-			env = append(env, name+"="+in.EnvSecrets[k])
-			secretValues = append(secretValues, in.EnvSecrets[k])
-		}
+	cfg.Vars, cfg.SecretVars = secrets.variables(in.Request.Environment, in.EnvSecrets)
+	auth, err := secrets.auth(in.Request.Auth, in.Auth, "AAT_SECRET_A")
+	if err != nil {
+		return Plan{}, err
 	}
-	keepCookies := false // cookie sessions must survive from one iteration to the next
-	if a := in.Request.Auth; a != nil && a.Type != domain.AuthTypeNone {
-		if !SupportsAuth(a.Type) {
-			return Plan{}, fmt.Errorf("auth type %s is not supported by the engine yet", a.Type)
-		}
-		ea := &EngineAuth{Type: a.Type, Config: a.Config, SecretEnv: map[string]string{}}
-		keys := slices.Sorted(mapKeys(in.Auth))
-		for i, k := range keys {
-			name := fmt.Sprintf("AAT_SECRET_A%d", i)
-			ea.SecretEnv[k] = name
-			env = append(env, name+"="+in.Auth[k])
-			secretValues = append(secretValues, in.Auth[k])
-		}
-		switch a.Type {
-		case domain.AuthTypeBasic, domain.AuthTypeDigest:
-			// Basic sends base64(user:pass); digest credentials travel in the URL.
-			var c domain.UsernameConfig
-			if err := json.Unmarshal(a.Config, &c); err == nil {
-				basics = append(basics, redact.Basic{Username: c.Username, Password: in.Auth["password"]})
-			}
-		case domain.AuthTypeCookieSession:
-			keepCookies = true
-		case domain.AuthTypeOAuth2ClientCredentials, domain.AuthTypeOAuth2Password:
-			// Client authentication "basic" sends base64(clientId:clientSecret).
-			var c domain.OAuth2Config
-			if err := json.Unmarshal(a.Config, &c); err == nil {
-				basics = append(basics, redact.Basic{Username: c.ClientID, Password: in.Auth["clientSecret"]})
-			}
-		}
-		cfg.Auth = ea
-	}
+	cfg.Auth = auth
 	cfg.NeedsBody = in.Mode == domain.RunKindDebug || needsBody(req.Checks)
 
-	options := map[string]any{
-		"summaryTrendStats":     TrendStats,
-		"insecureSkipTLSVerify": req.InsecureSkipTLS,
-		"setupTimeout":          "60s",
-		"teardownTimeout":       "60s",
-	}
-	if in.LoopbackIP != "" {
-		options["hosts"] = map[string]string{"localhost": in.LoopbackIP, "127.0.0.1": in.LoopbackIP}
-	}
-	if keepCookies {
+	options := k6Options(req.InsecureSkipTLS, in.LoopbackIP)
+	if auth != nil && auth.Type == domain.AuthTypeCookieSession {
 		// k6 clears a VU's cookie jar every iteration by default, which would drop the session.
 		options["noCookiesReset"] = true
 	}
@@ -265,28 +326,9 @@ func Build(in Inputs) (Plan, error) {
 		return Plan{}, fmt.Errorf("encode engine config: %w", err)
 	}
 
-	args := []string{
-		"run", "--quiet", "--no-color", "--no-usage-report",
-		"--address", "", // no REST API server (and no port clashes between runs)
-		"--log-format", "json",
-		"--console-output", ConsoleFile,
-		"--system-tags", joinComma(SystemTags),
-		"--include-system-env-vars=true", // the environment below is built from scratch
-	}
-	if in.UserAgent != "" {
-		args = append(args, "--user-agent", in.UserAgent)
-	}
-	if in.Mode == domain.RunKindLoad {
-		args = append(args, "--out", "json="+MetricsFile)
-	}
-	for _, c := range in.BlockedCIDRs {
-		args = append(args, "--blacklist-ip", c)
-	}
-	args = append(args, EntryFile)
-
 	return Plan{
-		Config: cfgJSON, Args: args, Env: env, Timeout: timeout,
-		Redactor: redact.New(secretValues, basics...),
+		Config: cfgJSON, Args: k6Args(EntryFile, in.UserAgent, in.BlockedCIDRs, in.Mode == domain.RunKindLoad), Env: secrets.env, Timeout: timeout,
+		Redactor: redact.New(secrets.values, secrets.basics...),
 	}, nil
 }
 
@@ -298,27 +340,6 @@ func needsBody(checks []domain.Check) bool {
 		}
 	}
 	return false
-}
-
-func mapKeys(m map[string]string) func(func(string) bool) {
-	return func(yield func(string) bool) {
-		for k := range m {
-			if !yield(k) {
-				return
-			}
-		}
-	}
-}
-
-func joinComma(s []string) string {
-	out := ""
-	for i, v := range s {
-		if i > 0 {
-			out += ","
-		}
-		out += v
-	}
-	return out
 }
 
 func stages(st []domain.Stage) []map[string]any {

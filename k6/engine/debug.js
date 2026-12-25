@@ -3,7 +3,7 @@
 
 import encoding from 'k6/encoding';
 import { bodyView } from './body.js';
-import { scrubBody, scrubSetCookie } from './mask.js';
+import { scrubBody, scrubHeaders, scrubPairs, scrubSetCookie, scrubUrl } from './mask.js';
 import { stripUserInfo } from './request.js';
 
 export const DEBUG_PREFIX = '__AAT_DEBUG__ ';
@@ -36,36 +36,44 @@ function listHeaders(h) {
   return out;
 }
 
-/** Emits a request that was resolved but not sent (dry run). */
-export function emitPrepared(p, maxBody) {
-  const text = typeof p.body === 'string' ? p.body : '';
+function scrubRequestBody(text, headers) {
+  const form = Object.entries(headers).some(
+    ([k, v]) => k.toLowerCase() === 'content-type' && v.join().toLowerCase().startsWith('application/x-www-form-urlencoded'),
+  );
+  return form ? scrubPairs(text) : scrubBody(text);
+}
+
+// scrub hides credentials the user typed into the request itself, which no
+// masker knows. Flow runs need it because their requests are stored.
+function emitRequest(method, url, rawHeaders, rawBody, maxBody, scrub) {
+  let headers = listHeaders(rawHeaders);
+  let text = typeof rawBody === 'string' ? rawBody : '';
+  let shown = stripUserInfo(url);
+  if (scrub) {
+    text = scrubRequestBody(text, headers);
+    headers = scrubHeaders(headers);
+    shown = scrubUrl(shown);
+  }
   const body = truncate(text, maxBody);
-  emit('request', {
-    method: p.method,
-    url: stripUserInfo(p.displayUrl || p.url),
-    headers: listHeaders(p.headers),
-    body: body.body,
-    bodyTruncated: body.truncated,
-  });
+  emit('request', { method, url: shown, headers, body: body.body, bodyTruncated: body.truncated });
+}
+
+/** Emits a request that was resolved but not sent (dry run, or a flow step without a value). */
+export function emitPrepared(p, maxBody, opts = {}) {
+  emitRequest(p.method, p.displayUrl || p.url, p.headers, p.body, maxBody, opts.scrubRequest);
 }
 
 /**
  * Emits the request as sent, the response and the check results. With
  * opts.scrub (credential-acquisition exchanges) token-like JSON fields and
- * Set-Cookie values in the response are masked as well. Binary response bodies
+ * Set-Cookie values in the response are masked as well; opts.scrubRequest does
+ * the same for the request. Binary response bodies
  * (images, documents, ...) are sent base64-encoded with bodyEncoding "base64" and
  * bodyMime set to the type the bytes announce; they are cut at opts.maxBinary bytes.
  */
 export function emitExchange(res, checks, maxBody, opts = {}) {
   const sent = res.request || {};
-  const reqBody = truncate(typeof sent.body === 'string' ? sent.body : '', maxBody);
-  emit('request', {
-    method: sent.method,
-    url: stripUserInfo(sent.url),
-    headers: listHeaders(sent.headers),
-    body: reqBody.body,
-    bodyTruncated: reqBody.truncated,
-  });
+  emitRequest(sent.method, sent.url, sent.headers, sent.body, maxBody, opts.scrubRequest);
   const responseHeaders = listHeaders(res.headers);
   if (opts.scrub) {
     for (const [k, v] of Object.entries(responseHeaders)) {

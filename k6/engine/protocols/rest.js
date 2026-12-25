@@ -3,6 +3,7 @@
 import http from 'k6/http';
 import encoding from 'k6/encoding';
 import { graphqlParts, graphqlQuery, isMutation } from './graphql.js';
+import { setInJson, stringifyExact, valueText } from '../passing.js';
 import {
   buildCookies,
   buildHeaders,
@@ -15,16 +16,30 @@ import {
   withUserInfo,
 } from '../request.js';
 
-function buildBody(r, resolve, headers) {
+// values: body fields received from an earlier step of a flow, [{ name, path, value }].
+// They replace what the request has under the same name and are not resolved again.
+function buildBody(r, resolve, headers, values) {
+  const isSet = (key) => values.some((v) => v.name === key);
   switch (r.bodyType) {
-    case 'json':
+    case 'json': {
       setDefaultHeader(headers, 'Content-Type', 'application/json');
-      return resolve(r.body || '');
+      const text = resolve(r.body || '');
+      return values.length > 0 ? setInJson(text, values) : text;
+    }
     case 'raw':
       return resolve(r.body || '');
     case 'form_urlencoded':
       setDefaultHeader(headers, 'Content-Type', 'application/x-www-form-urlencoded');
-      return formUrlEncoded(r.form, resolve);
+      if (values.length === 0) return formUrlEncoded(r.form, resolve);
+      return [
+        formUrlEncoded(
+          (r.form || []).filter((f) => !isSet(resolve(f.key))),
+          resolve,
+        ),
+        ...values.map((v) => `${encodeURIComponent(v.name)}=${encodeURIComponent(valueText(v.value))}`),
+      ]
+        .filter(Boolean)
+        .join('&');
     case 'multipart': {
       // k6 builds the multipart body (and boundary) from an object.
       const body = {};
@@ -36,6 +51,7 @@ function buildBody(r, resolve, headers) {
             ? http.file(encoding.b64decode(f.contentBase64 || '', 'std'), f.fileName, f.contentType || 'application/octet-stream')
             : resolve(f.value || '');
       }
+      for (const v of values) body[v.name] = valueText(v.value);
       return body;
     }
     case 'binary':
@@ -50,6 +66,8 @@ function buildBody(r, resolve, headers) {
  * Resolves the configured request into everything k6 needs, without sending it.
  *
  *   opts.overrides   what beforeRequest returned (normalized): headers, query, body, url
+ *   opts.values      what a flow passes in: { query, headers, body }, set after templates are
+ *                    resolved (response data is never expanded) and before the overrides
  *   opts.skipAuth    dry runs do not acquire or apply credentials
  *   opts.needBody    read the response body (a hook or check needs it)
  *   opts.tolerate401 this attempt will be retried after a 401: do not count that 401 as failed
@@ -62,14 +80,17 @@ export function prepareRest(config, resolver, auth, opts = {}) {
   const { resolve } = resolver;
   const ov = opts.overrides || {};
   const headers = buildHeaders(r.headers, resolve);
-  let url = ov.url !== undefined ? ov.url : buildUrl(resolve(r.url), r.queryParams, resolve);
+  const given = opts.values || {};
+  const givenBody = given.body || [];
+  let url = ov.url !== undefined ? ov.url : setQuery(buildUrl(resolve(r.url), r.queryParams, resolve), given.query);
+  for (const [k, v] of Object.entries(given.headers || {})) setHeader(headers, k, v);
   if (ov.query) url = setQuery(url, ov.query);
   for (const [k, v] of Object.entries(ov.headers || {})) setHeader(headers, k, v);
 
   let method = r.method;
   let body;
   if (r.protocol === 'graphql') {
-    const parts = graphqlParts(r.graphql, resolve);
+    const parts = graphqlParts(r.graphql, resolve, givenBody);
     setDefaultHeader(headers, 'Accept', 'application/json');
     const useGet = r.settings && r.settings.graphqlMethod === 'GET' && !isMutation(parts.query);
     if (useGet) {
@@ -79,13 +100,13 @@ export function prepareRest(config, resolver, auth, opts = {}) {
     } else {
       method = 'POST';
       setDefaultHeader(headers, 'Content-Type', 'application/json');
-      body = JSON.stringify(parts);
+      body = stringifyExact(parts);
     }
   } else if (ov.body) {
     body = ov.body.text;
     if (ov.body.json) setDefaultHeader(headers, 'Content-Type', 'application/json');
   } else {
-    body = buildBody(r, resolve, headers);
+    body = buildBody(r, resolve, headers, givenBody);
   }
 
   const req = { url, headers, cookies: buildCookies(r.cookies, resolve), digest: null };
@@ -105,8 +126,9 @@ export function prepareRest(config, resolver, auth, opts = {}) {
     timeout: `${settings.timeoutMs || 30000}ms`,
     redirects: settings.followRedirects === false ? 0 : (settings.maxRedirects ?? 10),
     tags: { name: r.name },
-    // Debug sends read bytes, so images and other binary responses survive (see body.js).
-    responseType: config.mode === 'debug' ? 'binary' : config.needsBody || opts.needBody ? 'text' : 'none',
+    // Debug sends and flows read bytes, so images and other binary responses survive (see body.js).
+    responseType:
+      config.mode === 'debug' || config.mode === 'flow' ? 'binary' : config.needsBody || opts.needBody ? 'text' : 'none',
   };
   if (opts.tolerate401) {
     params.responseCallback = http.expectedStatuses({ min: 200, max: 399 }, 401);

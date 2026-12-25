@@ -25,7 +25,7 @@ var ErrTimeout = errors.New("queue: timed out")
 // is the source of truth; the queue only carries run ids, so duplicates are
 // harmless (claiming a run is atomic in MySQL).
 //
-//	<prefix>queue:load / queue:debug   lists of run public ids (LPUSH/BRPOP)
+//	<prefix>queue:load / :debug / :flow   lists of run public ids (LPUSH/BRPOP)
 //	<prefix>run:<id>                   pub/sub: live RunEvents for the UI
 //	<prefix>control:<id>               pub/sub: control commands (abort)
 //	<prefix>debug:<id>                 list: the debug result (short TTL)

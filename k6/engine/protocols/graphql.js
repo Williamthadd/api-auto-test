@@ -1,14 +1,20 @@
 // GraphQL over HTTP (portable). The request body is {query, variables, operationName}.
 // Variables are JSON text that may contain {{templates}}: they are resolved first, then parsed.
 
-/** Resolves the GraphQL definition into the parts of a request. Throws a plain message on bad variables. */
-export function graphqlParts(gql, resolve) {
+import { parseExact, setInJson, stringifyExact } from '../passing.js';
+
+/**
+ * Resolves the GraphQL definition into the parts of a request. values are
+ * variables a flow passes in, [{ path, value }]. Throws a plain message on bad variables.
+ */
+export function graphqlParts(gql, resolve, values = []) {
   const g = gql || {};
   const query = resolve(g.query || '');
-  const text = resolve((g.variables || '').trim() || '{}');
+  let text = resolve((g.variables || '').trim() || '{}');
+  if (values.length > 0) text = setInJson(text, values);
   let variables;
   try {
-    variables = JSON.parse(text);
+    variables = parseExact(text);
   } catch {
     throw new Error('the GraphQL variables are not valid JSON after resolving templates');
   }
@@ -23,7 +29,7 @@ export function graphqlParts(gql, resolve) {
 
 /** The query-string form used for GET: variables are sent as JSON text. */
 export function graphqlQuery(parts) {
-  const q = { query: parts.query, variables: JSON.stringify(parts.variables) };
+  const q = { query: parts.query, variables: stringifyExact(parts.variables) };
   if (parts.operationName) q.operationName = parts.operationName;
   return q;
 }
