@@ -62,7 +62,7 @@ func TestMCPActivityLog(t *testing.T) {
 		if a.Tool != tool || a.Action != action || a.Status != status || !strings.Contains(a.Summary, summary) {
 			t.Errorf("entry = %s %s %s %q\nwant    %s %s %s %q", a.Tool, a.Action, a.Status, a.Summary, tool, action, status, summary)
 		}
-		if a.Client != "test 1" && !strings.Contains(a.Client, "Go-http-client") || a.DurationMs == nil || a.UserID == nil || a.Detail != nil {
+		if a.Client != "test/1" && !strings.Contains(a.Client, "Go-http-client") || a.DurationMs == nil || a.UserID == nil || a.Detail != nil {
 			t.Errorf("%s: entry = %+v", tool, a)
 		}
 		return *get[domain.MCPActivity](api, "alice", fmt.Sprintf("%s/mcp-activities/%d", base, a.ID)).Detail

@@ -228,11 +228,12 @@ func hideMessage(s string) string {
 	return s
 }
 
-// clientName is what the AI tool calls itself: "claude-code 2.1.0".
+// clientName is what the AI tool calls itself: "claude-code/2.1.0". Only newer
+// clients say it in every call; for others it is the user agent.
 func clientName(r *mcp.CallToolRequest) string {
 	name := ""
 	if info := r.ClientInfo(); info != nil {
-		name = strings.TrimSpace(info.Name + " " + info.Version)
+		name = strings.TrimSuffix(info.Name+"/"+info.Version, "/")
 	}
 	if extra := r.GetExtra(); name == "" && extra != nil {
 		name = extra.Header.Get("User-Agent")

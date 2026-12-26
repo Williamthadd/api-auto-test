@@ -163,12 +163,13 @@ export function AiActivityPage() {
                   <span aria-hidden="true" className="w-3 shrink-0 text-zinc-400">
                     {expanded ? '▾' : '▸'}
                   </span>
-                  <span className="w-24 shrink-0">
+                  <span className="w-20 shrink-0">
                     <Badge tone={result.tone}>{result.label}</Badge>
                   </span>
                   <span className="min-w-0 flex-1">
                     <span className="block break-words">{a.summary}</span>
                     <span className="block text-xs text-zinc-500">
+                      <span className="sm:hidden">{formatDateTime(a.createdAt)} · </span>
                       {[
                         a.client || 'Unknown AI tool',
                         a.tool,
@@ -180,7 +181,7 @@ export function AiActivityPage() {
                   </span>
                   <time
                     dateTime={a.createdAt}
-                    className="shrink-0 text-xs whitespace-nowrap text-zinc-500"
+                    className="shrink-0 text-xs whitespace-nowrap text-zinc-500 max-sm:hidden"
                   >
                     {formatDateTime(a.createdAt)}
                   </time>
