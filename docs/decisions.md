@@ -750,3 +750,25 @@ not make a new one, as an AI invents those, but people do keep variants on purpo
 with `variantOf`, the id of the existing request, and never if it is identical. The check runs with the workspace
 row locked, as AI tools call in parallel. The UI has no such rule. Deleting needs the id and the name, and refuses
 requests that an automation test uses; changes are audited, since nobody watches each one.
+
+**D119. The activity log of the MCP server is a table of its own.** The audit log answers "who changed this" for an
+owner, one entry per object, written in the transaction of the change. The person who lets an AI work wants
+something else: every call, reads and refused attempts included, with what it changed. Both are kept. All members
+may read it, as it holds nothing a viewer cannot see. Older `mcp.*` audit entries are taken over once by the
+migration, without values, because the audit log has none.
+
+**D120. A call is recorded before it runs.** Middleware around `tools/call` writes the row as `started`, then runs the
+tool, then writes the outcome. If the first write fails, the call is refused, so nothing happens without a trace; if
+the app stops in between, the row stays and is shown as interrupted, which says "not known" instead of nothing.
+Middleware also sees what never reaches a tool: a tool that does not exist (an AI looking for a way to send) and
+arguments of the wrong form. The workspace is resolved there once and handed to the tool, so a call cannot be
+recorded in one workspace and act in another. A call that names no workspace, or a wrong one, can do nothing. It is
+recorded in every workspace of the caller, so that an attempt to send is never missed, but only as "tried to add
+requests": other members read these entries.
+
+**D121. The log shows values, but no credentials.** "Changed: headers" is not enough to judge what an AI did, so the
+values before and after are kept, and all of a deleted request. They go through the same masking as the tools'
+output. Whether a field changed is decided by the stored values, so a replaced password shows up as a change "in a
+part that is not shown". Arguments that fail the schema check are not kept at all: they can hold a credential in any
+place. Values are cut at 4,000 characters and left out beyond 200 KB per call. There is no retention job yet, as for
+the other logs. The page asks for news every 5 seconds; a push channel is not worth it for one page.

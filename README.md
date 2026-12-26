@@ -233,7 +233,9 @@ the app when you return to its window.
   approve such commands.
 - **Unsaved changes win.** If you have unsaved changes in a request that the AI changed, saving yours
   replaces the AI's.
-- Every change is recorded in the workspace's audit log (`GET /api/v1/workspaces/{id}/audit-logs`, actions `mcp.…`).
+- **You can see everything it did.** The page **AI activity** lists every call through the MCP server: what was
+  read, added, changed (with the values before and after) and deleted, and what was refused. It updates by
+  itself, and passwords are hidden there too.
 
 The MCP server has no login of its own: like the rest of the app, it is for your own computer only.
 
@@ -379,7 +381,7 @@ These are real gaps, not planned polish. Each is recorded in `docs/decisions.md`
 - A Docker or Kubernetes runner. The `Runner` interface is ready for it, but the local runner has
   **no CPU or memory limits** and k6 runs as the worker's user.
 - OIDC authentication (`AUTH_MODE=oidc` is refused); only the dev user works.
-- A retention job for `run_metrics`, `run_steps` and `audit_logs`.
+- A retention job for `run_metrics`, `run_steps`, `audit_logs` and `mcp_activities`.
 - Postman v2.1 import, collection export, HTML report export, and comparing two runs.
 - DNS and HTTP-file allowlist verification (manual verification by an admin works).
 - WebSocket and GraphQL subscriptions, and WebSocket charts on the live dashboard (WebSocket

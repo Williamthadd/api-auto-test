@@ -5,6 +5,7 @@ import { FlowsPage } from './features/flows/FlowsPage';
 import { RequestPage } from './features/requests/RequestPage';
 import { RunPage } from './features/runs/RunPage';
 import { RunsPage } from './features/runs/RunsPage';
+import { AiActivityPage } from './features/ai-activity/AiActivityPage';
 import { AppShell } from './features/shell/AppShell';
 import { RootRedirect, WorkspaceHome } from './features/shell/WorkspaceHome';
 
@@ -21,6 +22,7 @@ export function AppRoutes() {
         <Route path="runs/:runId" element={<RunPage />} />
         <Route path="flows" element={<FlowsPage />} />
         <Route path="flows/:flowId" element={<FlowPage />} />
+        <Route path="ai-activity" element={<AiActivityPage />} />
       </Route>
       <Route
         path="*"

@@ -127,6 +127,9 @@ func newServer(s *server, schemas *mcp.SchemaCache) *mcp.Server {
 
 // tool registers a tool whose result is plain JSON text.
 func tool[In any](m *mcp.Server, s *server, t *mcp.Tool, run func(context.Context, In) (any, error)) {
+	if _, ok := toolActions[t.Name]; !ok {
+		panic("mcp tool without an entry in toolActions: " + t.Name) // would be recorded as a tool that does not exist
+	}
 	mcp.AddTool(m, t, func(ctx context.Context, _ *mcp.CallToolRequest, in In) (*mcp.CallToolResult, any, error) {
 		callFrom(ctx).started = true
 		out, err := run(ctx, in)

@@ -31,7 +31,7 @@ apps/api/            Go module github.com/williamthadd/api-auto-test/apps/api
   internal/secrets   AES-256-GCM keyring (versioned, AAD-bound)
   internal/authn     app authentication (dev mode; OIDC in phase 8)
   internal/httpapi   Gin router, middleware, handlers   (named httpapi, not http — see decisions)
-  internal/mcpserver MCP server for AI tools at /api/mcp: tools, hiding of credentials (service side: service/agent.go)
+  internal/mcpserver MCP server for AI tools at /api/mcp: tools, hiding of credentials, activity log (service side: agent.go, mcp_activity.go)
   internal/database  MySQL open (safe DSN defaults) + migrator
   internal/queue     Redis: job lists, run events pub/sub, abort control, debug results, worker registry
   internal/guard     SSRF target guard (resolve + CIDR blocklist; same CIDRs → k6 --blacklist-ip)
@@ -48,7 +48,7 @@ apps/api/            Go module github.com/williamthadd/api-auto-test/apps/api
   sqlc.yaml          sqlc config (schema = migrations/)
 apps/web/src/        api/ (fetch client, types mirroring the Go JSON, parse guards, typed endpoints, query keys)
                      components/ (ui primitives, Menu), lib/ (tree math, template tokenizer, formatting)
-                     features/ (shell, collections, requests, environments, auth-profiles, load, flows, file-body, runs, workspace)
+                     features/ (shell, collections, requests, environments, auth-profiles, load, flows, file-body, runs, ai-activity, workspace)
                      store/ (theme, workspace-ui), test/ (routeFetch/renderApp, FakeSocket, flowPage helpers)
 k6/engine/           fixed k6 engine scripts (phase 2)
 testbed/             Go module: local target server for integration tests (stdlib net/http)
@@ -131,9 +131,11 @@ MySQL 3307, Redis 6390. Vite proxies `/api` → API, so the browser sees one ori
   step. The order of boxes is computed in Go (`domain/flow.go`) and TypeScript (`features/flows/flowGraph.ts`);
   change both together, they share test cases. Passed values are data, set after templates are resolved. `httpStatus`
   null means nothing was sent, 0 means no response: never report the second as the first.
-- **MCP server** (`internal/mcpserver`; D116–D118): it must never be able to send or run a request, nor decrypt a secret: add no such
+- **MCP server** (`internal/mcpserver`; D116–D121): it must never be able to send or run a request, nor decrypt a secret: add no such
   method to `Backend`. Everything a tool returns goes through `view`, `hideValue`, `hideURL` or `hideText`; extend
   `TestMCPShowsNoCredentials` with every new field. AI writes go through `service/agent.go`, which locks the workspace and refuses duplicates.
+  Every call is recorded by `server.record` (`activity.go`) before it runs. A new tool needs an entry in `toolActions`, takes its workspace
+  from `callFrom(ctx).workspace()`, and calls `c.done(...)` as soon as its work is committed; a new request field needs one in `requestFields`.
 - **Bodies from a file** (`features/file-body`; D110–D115): everything happens in the browser, and the API sees normal Sends with
   `literalBody: true`. `sandbox/runner.js` and `harness.py` are fixed code loaded as text (`?raw`): the script and rows arrive as data,
   and the frame's policy (`runScript.ts`) must never allow a connection. Cells follow openpyxl. jsdom cannot run the sandbox:

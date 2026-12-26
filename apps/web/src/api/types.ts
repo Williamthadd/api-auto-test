@@ -362,6 +362,52 @@ export interface RunPage {
   pageSize: number | null;
 }
 
+export type McpAction = 'read' | 'create' | 'update' | 'delete' | 'unknown';
+export type McpStatus = 'started' | 'done' | 'unchanged' | 'refused' | 'failed' | 'interrupted';
+
+/** One field of a request before and after a call of an AI tool. */
+export interface McpChange {
+  field: string;
+  before: string;
+  after: string;
+  /** The part that differs is not shown: a credential, or the end of a long text. */
+  hidden: boolean;
+}
+
+export interface McpItem {
+  type: string;
+  /** 0 when it was not stored. */
+  id: number;
+  name: string;
+  method: string;
+  url: string;
+  outcome: string;
+  reason: string;
+  changes: McpChange[];
+}
+
+/** One call of an AI tool to the MCP server. The server has masked all texts. */
+export interface McpActivity {
+  id: number;
+  userId: number | null;
+  tool: string;
+  action: McpAction;
+  status: McpStatus;
+  summary: string;
+  client: string;
+  durationMs: number | null;
+  createdAt: string;
+}
+
+export interface McpActivityWithDetail extends McpActivity {
+  detail: { error: string; items: McpItem[]; warnings: string[]; shortened: boolean };
+}
+
+export interface McpActivityPage {
+  items: McpActivity[];
+  total: number;
+}
+
 export interface MetricSample {
   t: number;
   vus: number;

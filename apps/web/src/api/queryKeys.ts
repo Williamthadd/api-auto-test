@@ -1,4 +1,4 @@
-import type { RunListFilter } from './endpoints';
+import type { McpActivityFilter, RunListFilter } from './endpoints';
 
 /** TanStack Query keys. Everything workspace-scoped starts with ['ws', id]. */
 export const qk = {
@@ -6,6 +6,8 @@ export const qk = {
   workspace: (ws: number) => ['ws', ws] as const,
   quota: (ws: number) => ['ws', ws, 'quota'] as const,
   tree: (ws: number) => ['ws', ws, 'tree'] as const,
+  /** Every opened request, for changes that affect any of them (an AI's). */
+  anyRequest: (ws: number) => ['ws', ws, 'request'] as const,
   request: (ws: number, id: number) => ['ws', ws, 'request', id] as const,
   environments: (ws: number) => ['ws', ws, 'environments'] as const,
   authProfiles: (ws: number) => ['ws', ws, 'auth-profiles'] as const,
@@ -24,5 +26,9 @@ export const qk = {
   /** Every opened flow, for changes that affect any of them (deleted runs). */
   anyFlow: (ws: number) => ['ws', ws, 'flow'] as const,
   flow: (ws: number, id: number) => ['ws', ws, 'flow', id] as const,
+  mcpActivities: (ws: number, f: McpActivityFilter) => ['ws', ws, 'mcp-activities', f] as const,
+  /** With the status, because the details come when the call ends. */
+  mcpActivity: (ws: number, id: number, status: string) =>
+    ['ws', ws, 'mcp-activity', id, status] as const,
   runLogs: (ws: number, id: string) => ['ws', ws, 'run', id, 'logs'] as const,
 };

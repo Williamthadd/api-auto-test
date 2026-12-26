@@ -14,6 +14,8 @@ import {
   parseLoadProfile,
   parseLoadProfiles,
   parseLogs,
+  parseMcpActivityPage,
+  parseMcpActivityWithDetail,
   parseMe,
   parseMetrics,
   parseQuota,
@@ -42,6 +44,8 @@ import type {
   Flow,
   FlowSpec,
   LoadProfile,
+  McpActivityPage,
+  McpActivityWithDetail,
   LoadProfileSpec,
   Me,
   MetricSample,
@@ -395,6 +399,33 @@ export async function fetchRuns(workspaceId: number, f: RunListFilter = {}): Pro
         limit: f.limit ?? 50,
       })}`,
     ),
+  );
+}
+
+export interface McpActivityFilter {
+  /** Everything if it is empty. */
+  filter: '' | 'changes' | 'reads' | 'problems';
+  page: number;
+  limit: number;
+}
+
+export async function fetchMcpActivities(
+  workspaceId: number,
+  f: McpActivityFilter,
+): Promise<McpActivityPage> {
+  return parseMcpActivityPage(
+    await apiFetch(
+      `${ws(workspaceId)}/mcp-activities${query({ filter: f.filter, page: f.page, limit: f.limit })}`,
+    ),
+  );
+}
+
+export async function fetchMcpActivity(
+  workspaceId: number,
+  id: number,
+): Promise<McpActivityWithDetail> {
+  return parseMcpActivityWithDetail(
+    await apiFetch(`${ws(workspaceId)}/mcp-activities/${String(id)}`),
   );
 }
 

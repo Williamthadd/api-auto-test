@@ -105,6 +105,9 @@ export function AppShell() {
           <NavLink to={`/w/${String(ws)}/flows`} className={navClass}>
             Automation
           </NavLink>
+          <NavLink to={`/w/${String(ws)}/ai-activity`} className={navClass}>
+            AI activity
+          </NavLink>
         </nav>
         <div className="ml-auto flex items-center gap-3">
           <span className="hidden text-sm text-zinc-500 md:inline" title={me.data.user.email}>

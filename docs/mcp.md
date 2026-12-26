@@ -10,6 +10,7 @@ The AI can only edit what is saved. It **cannot send requests** through this ser
 - [3. Check the connection](#3-check-the-connection)
 - [4. Add your first requests](#4-add-your-first-requests)
 - [More prompts](#more-prompts)
+- [See what the AI did](#see-what-the-ai-did)
 - [What the AI can and cannot do](#what-the-ai-can-and-cannot-do)
 - [Problems and solutions](#problems-and-solutions)
 
@@ -150,6 +151,33 @@ API requests are kept in Bichon Test (MCP server "bichon-test"). When you add or
 to update its request there. Show a preview before you save, and never send the saved requests.
 ```
 
+## See what the AI did
+
+Open **AI activity** at the top of Bichon Test. It lists everything an AI did through the MCP server, newest
+first, and updates by itself every 5 seconds: you can keep it open while the AI works.
+
+| Result | Meaning |
+| --- | --- |
+| Read | The AI looked at something |
+| Added, Changed, Deleted | The AI changed your saved requests or collections |
+| No change | A preview, or everything existed already |
+| Refused | The AI tried something that is not allowed or not possible; nothing was changed |
+| Failed | The app had an internal error; its log has the details |
+| Running, Interrupted | The call has not ended yet, or never did because the app was stopped |
+
+- **Click an entry** to see the details: the values before and after a change, everything a deleted request
+  contained, or the reason why a call was refused.
+- **Show** at the top right limits the list to changes, reads, or what was refused or failed.
+- **Passwords are hidden** as `[[hidden]]`, in the same way as for the AI (see the limit below). When a password
+  itself was changed, the entry says that a hidden part changed.
+- **Each workspace has its own list**, so choose the workspace at the top first. A call that did not name one of
+  your workspaces was refused, and is listed in all of them.
+- **Changes from before this page existed** are listed too, but without the values and the name of the AI tool.
+- **Only the MCP server is recorded.** What an AI does another way, such as with `curl`, is not in the list.
+- The list cannot be edited or cleared in the app, and an AI has no tool to see or change it.
+- If the app cannot write an entry, it refuses the call: an AI cannot change anything through the server without
+  a trace.
+
 ## What the AI can and cannot do
 
 | Tool | What it does |
@@ -192,5 +220,7 @@ to update its request there. Show a preview before you save, and never send the 
 | A request cannot be deleted | An automation test uses it: remove it from the test first |
 | "workspaceId is required" | You have several workspaces: tell the AI which one to use |
 | New requests do not appear | Click into the Bichon Test window, or reload the page |
+| You are not sure what the AI did | Open **AI activity** at the top of the app |
+| "could not write this call to its activity log" | The database has a problem: check `docker compose ps` and `docker compose logs api` |
 
 To disconnect: `claude mcp remove --scope user bichon-test`, or delete the entry from `.mcp.json`.

@@ -127,6 +127,7 @@ Supporting packages:
 
 `/api/mcp` is the MCP server for AI tools (`internal/mcpserver`). It reaches the service through a small
 interface without any way to send or run requests, hides credentials, and keeps duplicates out (D116–D118).
+Every tool call is recorded in `mcp_activities` before it runs, and shown in the UI under AI activity (D119–D121).
 
 ### 4.3 Tenancy and authorization
 
@@ -162,6 +163,7 @@ users ──< workspace_members >── workspaces ──1:1── workspace_quo
 
 flows ──< runs (kept, with flow_id = NULL, when the flow is deleted)
 audit_logs (workspace_id is optional)
+mcp_activities (workspace_id, user_id)
 ```
 
 | Table | Purpose |
@@ -180,6 +182,7 @@ audit_logs (workspace_id is optional)
 | `run_summaries`, `run_metrics`, `run_logs` | Results |
 | `run_steps` | State and masked request/response of every step of a flow run |
 | `audit_logs` | Run start and abort, secret changes, allowlist changes |
+| `mcp_activities` | Every call of an AI tool to the MCP server, reads and refusals included, with masked values before and after |
 
 **Snapshots.** A run stores a copy of its request and load configuration with `{{templates}}` intact
 and without secret values. Later edits therefore do not change the history of a run.
@@ -386,6 +389,6 @@ runs against the testbed, and `make lint` runs the static checks. CI is defined 
 | Only the local runner exists | k6 runs as the worker's user with **no CPU or memory limits**. The `Runner` interface is ready for a Docker or Kubernetes implementation |
 | Only dev authentication | `AUTH_MODE=oidc` is refused, so the system is not ready for shared or public use |
 | No production packaging | `compose.yaml` runs the whole app in Docker, but in dev mode for one machine; there are no published images |
-| No retention job | `run_metrics`, `run_steps` and `audit_logs` grow without bound |
+| No retention job | `run_metrics`, `run_steps`, `audit_logs` and `mcp_activities` grow without bound |
 | Missing features | Postman import, collection export, HTML reports, run comparison, DNS and HTTP-file allowlist verification, WebSocket and GraphQL subscriptions, live WebSocket charts, GraphQL introspection |
 | Exactly-once-per-VU load shape | The load form offers constant VUs, ramping VUs and constant arrival rate only |

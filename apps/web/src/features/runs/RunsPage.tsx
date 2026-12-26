@@ -4,7 +4,8 @@ import { Link, useNavigate } from 'react-router';
 import { deleteRuns, fetchRuns, type RunListFilter } from '../../api/endpoints';
 import { qk } from '../../api/queryKeys';
 import type { Run } from '../../api/types';
-import { Button, EmptyState, ErrorAlert, Field, Input, Select, Spinner } from '../../components/ui';
+import { Pagination } from '../../components/Pagination';
+import { Button, EmptyState, ErrorAlert, Field, Select, Spinner } from '../../components/ui';
 import {
   formatDateTime,
   formatDuration,
@@ -17,7 +18,6 @@ import { RunStatusBadge } from './RunStatusBadge';
 import { isActive } from './runState';
 
 const STATUSES = ['', 'queued', 'running', 'passed', 'failed', 'aborted', 'error'] as const;
-const PAGE_SIZES = [20, 50, 100] as const;
 const noRuns: Run[] = [];
 
 function runDuration(r: Run): string {
@@ -89,9 +89,6 @@ export function RunsPage() {
   };
   const allSelected = deletable.length > 0 && deletable.every((r) => selected.has(r.id));
   const someSelected = deletable.some((r) => selected.has(r.id));
-
-  const from = total === 0 ? 0 : (page - 1) * pageSize + 1;
-  const to = Math.min(total, page * pageSize);
 
   return (
     <div className="flex flex-col gap-4 p-4">
@@ -318,92 +315,17 @@ export function RunsPage() {
       )}
 
       {total > 0 && (
-        <nav
-          aria-label="Pagination"
-          className="flex flex-wrap items-center justify-between gap-3 text-sm"
-        >
-          <p className="text-zinc-600 dark:text-zinc-400">
-            {formatInt(from)}–{formatInt(to)} of {formatInt(total)}
-          </p>
-          <div className="flex flex-wrap items-center gap-2">
-            <label className="flex items-center gap-2 text-zinc-600 dark:text-zinc-400">
-              Per page
-              <Select
-                className="w-20"
-                value={String(pageSize)}
-                onChange={(e) => {
-                  setPageSize(Number(e.target.value));
-                  setPage(1);
-                  setSelected(new Set());
-                }}
-              >
-                {PAGE_SIZES.map((n) => (
-                  <option key={n} value={n}>
-                    {n}
-                  </option>
-                ))}
-              </Select>
-            </label>
-            <Button
-              size="sm"
-              aria-label="First page"
-              disabled={page <= 1}
-              onClick={() => {
-                go(1);
-              }}
-            >
-              «
-            </Button>
-            <Button
-              size="sm"
-              disabled={page <= 1}
-              onClick={() => {
-                go(page - 1);
-              }}
-            >
-              ‹ Previous
-            </Button>
-            <label className="flex items-center gap-1.5 text-zinc-600 dark:text-zinc-400">
-              Page
-              {/* Uncontrolled and keyed by page: typing does not refetch; Enter or leaving does. */}
-              <Input
-                key={page}
-                type="number"
-                min={1}
-                max={pages}
-                defaultValue={page}
-                className="w-20"
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') go(Number(e.currentTarget.value) || 1);
-                }}
-                onBlur={(e) => {
-                  const n = Number(e.currentTarget.value) || 1;
-                  if (n !== page) go(n);
-                }}
-              />
-              of {formatInt(pages)}
-            </label>
-            <Button
-              size="sm"
-              disabled={page >= pages}
-              onClick={() => {
-                go(page + 1);
-              }}
-            >
-              Next ›
-            </Button>
-            <Button
-              size="sm"
-              aria-label="Last page"
-              disabled={page >= pages}
-              onClick={() => {
-                go(pages);
-              }}
-            >
-              »
-            </Button>
-          </div>
-        </nav>
+        <Pagination
+          page={page}
+          pageSize={pageSize}
+          total={total}
+          onPage={go}
+          onPageSize={(n) => {
+            setPageSize(n);
+            setPage(1);
+            setSelected(new Set());
+          }}
+        />
       )}
     </div>
   );

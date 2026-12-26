@@ -56,6 +56,8 @@ Base path: `/api/v1`. Every resource lives under a workspace:
 | `GET /workspaces/{w}/quota` | viewer | |
 | `GET/POST /workspaces/{w}/allowlist` · `DELETE …/{id}` | viewer · editor | POST takes `{host, verifyMethod: dns_txt\|http_file}` |
 | `GET /workspaces/{w}/audit-logs?limit=&before=` | owner | newest first; `nextBefore` cursor |
+| `GET /workspaces/{w}/mcp-activities?filter=&page=&limit=` | viewer | what AI tools did through the MCP server, newest first: `{items, total, page, pageSize}`. `filter`: `changes`, `reads` or `problems` (refused, failed or not ended); `limit` 1–100, default 50 |
+| `GET /workspaces/{w}/mcp-activities/{id}` | viewer | one of them with `detail` |
 | `GET /workspaces/{w}/collections` | viewer | `{collections: [...], requests: [summary...]}` |
 | `POST /workspaces/{w}/collections` | editor | `{parentId?, name, authProfileId?, hooksScript?}` |
 | `GET/PUT/DELETE /workspaces/{w}/collections/{id}` | viewer/editor | DELETE cascades to children and requests |
@@ -100,6 +102,33 @@ same authentication, CORS and rate limit as the API. The tools: `list_requests`,
 `list_environments`, `list_auth_profiles`, `create_collection`, `create_requests`, `update_request` and
 `delete_requests`. Each takes an optional `workspaceId`, needed only if the user has several workspaces.
 None of them sends a request. See the README for what they do and D116–D118 for why.
+
+Every tool call is recorded (D119–D121) and can be read, not changed, over the API:
+
+```jsonc
+{
+  "id": 12, "userId": 1,
+  "tool": "update_request",            // as the AI called it; "unknown" if that is not a valid name
+  "action": "update",                  // read, create, update, delete, unknown (no such tool)
+  "status": "done",                    // started, done, unchanged, refused, failed, interrupted
+  "summary": "Changed the request \"List\": headers",
+  "client": "claude-code/2.1.0",       // what the AI tool calls itself; can be empty
+  "durationMs": 14,                    // null until the call has ended
+  "createdAt": "2026-12-26T10:00:00Z",
+  "detail": {                          // only when one activity is read; empty fields are left out
+    "error": "…",                      // what the AI was told, if it was refused
+    "warnings": ["…"],
+    "items": [{
+      "type": "request", "id": 7, "name": "List", "method": "GET", "url": "{{baseUrl}}/orders",
+      "outcome": "updated",            // read, created, preview, skipped, updated, deleted
+      "reason": "…",                   // why it was skipped
+      // created: only after; deleted: only before. hidden: the part that differs is not shown
+      "changes": [{"field": "headers", "before": "Accept: a", "after": "Accept: b", "hidden": false}]
+    }],
+    "shortened": true                  // values were left out, there were too many
+  }
+}
+```
 
 ## Request definition (`RequestSpec`)
 

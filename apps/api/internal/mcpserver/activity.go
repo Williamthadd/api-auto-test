@@ -101,9 +101,10 @@ func (s *server) record(next mcp.MethodHandler) mcp.MethodHandler {
 		c.actor, c.actorErr = s.resolveActor(ctx, r.Params.Arguments)
 		ctx = context.WithValue(ctx, callKey{}, c)
 		if c.actorErr != nil {
-			// Without a workspace there is no log to write to, and nothing the tool could reach.
-			s.logger.WarnContext(ctx, "mcp call without a workspace", "tool", tool, "user_id", s.caller.User.ID)
-			return next(ctx, method, req)
+			// Without a workspace a tool cannot reach anything, so the order does not matter.
+			res, err := next(ctx, method, req)
+			s.recordEverywhere(ctx, c, tool, attempt, clientName(r), time.Since(start))
+			return res, err
 		}
 
 		id, err := s.backend.StartMCPActivity(ctx, c.actor, tool, action, "Started to "+attempt, clientName(r))
@@ -122,6 +123,36 @@ func (s *server) record(next mcp.MethodHandler) mcp.MethodHandler {
 			s.logger.ErrorContext(ctx, "mcp activity not finished", "tool", tool, "activity_id", id, "error", err)
 		}
 		return res, err
+	}
+}
+
+// recordEverywhere records a call that named no workspace, or a wrong one, in
+// all workspaces of the caller: the person should not have to know where to look
+// for an AI that tried something odd. Other members see these entries, so they
+// hold nothing the AI wrote and no name of another workspace.
+func (s *server) recordEverywhere(ctx context.Context, c *call, tool, attempt, client string, took time.Duration) {
+	o := service.MCPActivityOutcome{Status: domain.MCPRefused, Summary: "Tried to " + attempt, Duration: took}
+	switch {
+	case !errors.Is(c.actorErr, domain.ErrInvalid) && !errors.Is(c.actorErr, domain.ErrNotFound):
+		o.Status = domain.MCPFailed
+	case c.action != domain.MCPUnknown:
+		reason := "the AI did not name one of your workspaces"
+		o.Summary += ": " + reason
+		o.Detail = &domain.MCPActivityDetail{Error: reason}
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), finishTimeout)
+	defer cancel()
+	workspaces, err := s.backend.ListWorkspaces(ctx, s.caller.User)
+	for _, w := range workspaces {
+		a := domain.Actor{UserID: s.caller.User.ID, WorkspaceID: w.ID, Role: w.Role, IP: s.caller.IP}
+		id, startErr := s.backend.StartMCPActivity(ctx, a, tool, c.action, o.Summary, client)
+		if startErr == nil {
+			startErr = s.backend.FinishMCPActivity(ctx, a, id, o)
+		}
+		err = errors.Join(err, startErr)
+	}
+	if err != nil || len(workspaces) == 0 {
+		s.logger.WarnContext(ctx, "mcp call without a workspace is not in an activity log", "tool", tool, "user_id", s.caller.User.ID, "error", err)
 	}
 }
 

@@ -145,6 +145,9 @@ have not been checked.
 | Scripts and the contents of files are not shown | `mcpserver.view` |
 | Same authentication, roles, workspace scoping, body limit and rate limit as the API; other websites are refused by the CORS policy, DNS rebinding by nginx and the SDK | `httpapi/server.go`, `TestMCPAccess` |
 | Every change is audited (`mcp.*`) | `service/agent.go` |
+| Every call is recorded before it runs, and refused if that is not possible; calls for tools that do not exist and calls with a wrong form too | `mcpserver.record`, `TestMCPNothingUnrecorded` |
+| The record is masked like the output. Arguments that did not pass the schema check are not kept, as they can hold anything | `mcpserver/activity.go`, `TestMCPShowsNoCredentials` |
+| The person can read the record, nobody can change it over the API, and the AI has no tool for it | `handlers_mcp.go` |
 
 ## Planned, by phase
 

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 
@@ -191,6 +192,47 @@ func TestMCPActivityLog(t *testing.T) {
 	// What a viewer's AI may not do is recorded too.
 	connectMCP(t, api, "bob").refused("create_collection", fmt.Sprintf(`{"workspaceId":%d,"name":"x"}`, ws.ID), "editor")
 	last("create_collection", domain.MCPCreate, domain.MCPRefused, `Tried to create the collection "x"`)
+}
+
+// With several workspaces a call has to name one. A call that does not is
+// refused, and shown in all of them without what it was about.
+func TestMCPActivityWithoutWorkspace(t *testing.T) {
+	api := newTestAPI(t)
+	var bases []string
+	for _, name := range []string{"Private plans", "Shared"} {
+		ws := create[domain.Workspace](api, "alice", "/workspaces", map[string]any{"name": name})
+		bases = append(bases, fmt.Sprintf("/workspaces/%d/mcp-activities", ws.ID))
+	}
+	foreign := create[domain.Workspace](api, "bob", "/workspaces", map[string]any{"name": "Bob's"})
+	c := connectMCP(t, api, "alice")
+	c.refused("create_requests", `{"collectionId":1,"requests":[{"name":"Hush","url":"https://example.test/hush"}]}`, "workspaceId", `"Private plans"`)
+	c.refused("list_requests", fmt.Sprintf(`{"workspaceId":%d}`, foreign.ID), "workspace not found")
+	if _, err := c.session.CallTool(t.Context(), &mcp.CallToolParams{Name: "send_request", Arguments: json.RawMessage(`{}`)}); err == nil {
+		t.Error("send_request exists")
+	}
+	want := []string{
+		`send_request unknown refused Tried to use "send_request", which does not exist here`,
+		`list_requests read refused Tried to list the requests: the AI did not name one of your workspaces`,
+		`create_requests create refused Tried to add requests: the AI did not name one of your workspaces`,
+	}
+	for _, base := range bases {
+		var got []string
+		for _, a := range get[activityPage](api, "alice", base).Items {
+			got = append(got, fmt.Sprintf("%s %s %s %s", a.Tool, a.Action, a.Status, a.Summary))
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("%s = %q", base, got)
+		}
+	}
+	if n := get[activityPage](api, "bob", fmt.Sprintf("/workspaces/%d/mcp-activities", foreign.ID)).Total; n != 0 {
+		t.Errorf("%d entries in the workspace of somebody else", n)
+	}
+
+	// With a workspace the call is in that one only.
+	mcpOK[any](c, "list_requests", fmt.Sprintf(`{"workspaceId":%s}`, strings.Split(bases[1], "/")[2]))
+	if a, b := get[activityPage](api, "alice", bases[0]).Total, get[activityPage](api, "alice", bases[1]).Total; a != 3 || b != 4 {
+		t.Errorf("entries = %d and %d", a, b)
+	}
 }
 
 // Nothing may happen that is not in the log.

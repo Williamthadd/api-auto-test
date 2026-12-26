@@ -9,6 +9,11 @@ import type {
   Environment,
   Flow,
   LoadProfile,
+  McpActivity,
+  McpActivityPage,
+  McpActivityWithDetail,
+  McpChange,
+  McpItem,
   Me,
   MetricSample,
   Quota,
@@ -194,6 +199,60 @@ export function parseRunPage(v: unknown): RunPage {
     total: num(o.total),
     page: num(o.page),
     pageSize: num(o.pageSize),
+  };
+}
+
+export function parseMcpActivity(v: unknown): McpActivity {
+  const o = record(v, 'AI activity');
+  number(o.id, 'AI activity');
+  string(o.status, 'AI activity');
+  string(o.summary, 'AI activity');
+  return o as unknown as McpActivity;
+}
+
+export function parseMcpActivityPage(v: unknown): McpActivityPage {
+  const o = record(v, 'AI activity list');
+  return {
+    items: list(o.items).map(parseMcpActivity),
+    total: number(o.total, 'AI activity list'),
+  };
+}
+
+/** The API leaves out empty fields of the details. */
+export function parseMcpActivityWithDetail(v: unknown): McpActivityWithDetail {
+  const detail = record(record(v, 'AI activity').detail, 'AI activity');
+  const text = (x: unknown) => (typeof x === 'string' ? x : '');
+  const change = (x: unknown): McpChange => {
+    const c = record(x, 'AI activity');
+    const { field, before, after, hidden } = c;
+    return {
+      field: text(field),
+      before: text(before),
+      after: text(after),
+      hidden: hidden === true,
+    };
+  };
+  const item = (x: unknown): McpItem => {
+    const i = record(x, 'AI activity');
+    return {
+      type: text(i.type),
+      id: typeof i.id === 'number' ? i.id : 0,
+      name: text(i.name),
+      method: text(i.method),
+      url: text(i.url),
+      outcome: text(i.outcome),
+      reason: text(i.reason),
+      changes: list(i.changes).map(change),
+    };
+  };
+  return {
+    ...parseMcpActivity(v),
+    detail: {
+      error: text(detail.error),
+      items: list(detail.items).map(item),
+      warnings: list(detail.warnings).map(text),
+      shortened: detail.shortened === true,
+    },
   };
 }
 
