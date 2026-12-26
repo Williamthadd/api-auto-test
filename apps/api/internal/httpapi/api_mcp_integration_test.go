@@ -107,8 +107,8 @@ func TestMCPCannotSend(t *testing.T) {
 	for m := range reflect.TypeFor[mcpserver.Backend]().Methods() {
 		methods = append(methods, m.Name)
 	}
-	if want := []string{"AddRequests", "EditRequest", "EnsureCollection", "GetRequest", "ListAuthProfiles", "ListEnvironments",
-		"ListRequests", "ListWorkspaces", "RemoveRequests", "ResolveActor", "Tree"}; !slices.Equal(methods, want) {
+	if want := []string{"AddRequests", "EditRequest", "EnsureCollection", "FinishMCPActivity", "GetRequest", "ListAuthProfiles", "ListEnvironments",
+		"ListRequests", "ListWorkspaces", "RemoveRequests", "ResolveActor", "StartMCPActivity", "Tree"}; !slices.Equal(methods, want) {
 		t.Errorf("backend methods = %v, want %v", methods, want)
 	}
 
@@ -411,5 +411,25 @@ func TestMCPShowsNoCredentials(t *testing.T) {
 	}
 	if strings.Contains(c.seen.String(), "CANARY") {
 		t.Error("a credential was shown by the last calls")
+	}
+
+	// The activity log shows none either: not of what was added, changed and
+	// deleted, and not of what the AI wrote in calls that were refused.
+	for _, v := range []string{"CANARY-new", "CANARY-newer"} {
+		mcpOK[any](c, "update_request", fmt.Sprintf(`{"id":%d,"headers":[{"key":"Authorization","value":"Bearer %s"}],"body":"{\"password\":\"%s\"}"}`, jsonReq.ID, v, v))
+	}
+	c.refused("create_requests", fmt.Sprintf(`{"collectionId":%d,"requests":[{"name":"x","url":"https://example.test/n","headers":"CANARY-wrong-type"}]}`, col.ID))
+	c.refused("create_requests", fmt.Sprintf(`{"collectionId":%d,"requests":[{"name":"token=CANARY-name","url":"nope","headers":[{"key":"Authorization","value":"CANARY-refused"}]}]}`, col.ID))
+	c.refused("delete_requests", `{"requests":[{"id":999999,"name":"password: CANARY-name"}]}`)
+	for _, r := range []domain.Request{jsonReq, formReq, rawReq, gqlReq, wsReq} {
+		mcpOK[any](c, "delete_requests", fmt.Sprintf(`{"requests":[{"id":%d,"name":"R"}]}`, r.ID))
+	}
+	log := activityText(t, api, ws.ID)
+	if strings.Contains(log, "CANARY") || strings.Contains(log, "Q0FOQVJZ") {
+		at := max(strings.Index(log, "CANARY"), strings.Index(log, "Q0FOQVJZ"))
+		t.Fatalf("a credential is in the activity log: …%s…", log[max(0, at-300):min(len(log), at+40)])
+	}
+	if n := strings.Count(log, `"outcome": "deleted"`); n != 5 || !strings.Contains(log, `"hidden": true`) || !strings.Contains(log, "[[hidden]]") {
+		t.Errorf("the activity log lacks what was done (%d deleted)", n)
 	}
 }

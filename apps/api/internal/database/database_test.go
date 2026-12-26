@@ -146,7 +146,7 @@ func TestMigrationsUpDownIntegration(t *testing.T) {
 
 	wantTables := []string{
 		"audit_logs", "auth_profile_secrets", "auth_profiles", "collections", "dataset_contents",
-		"datasets", "environment_variables", "environments", "flows", "load_profiles", "requests",
+		"datasets", "environment_variables", "environments", "flows", "load_profiles", "mcp_activities", "requests",
 		"run_flows", "run_logs", "run_metrics", "run_steps", "run_summaries", "runs", "schema_migrations", "secrets", "target_allowlist",
 		"users", "workspace_members", "workspace_quotas", "workspaces",
 	}
@@ -175,5 +175,64 @@ func TestMigrationsUpDownIntegration(t *testing.T) {
 				t.Fatalf("tables after Down = %v, want only schema_migrations", got)
 			}
 		})
+	}
+}
+
+// What an AI changed before the activity log existed is taken over from the audit log.
+func TestMigrationTakesOverMCPActivities(t *testing.T) {
+	dsn := testutil.FreshMySQL(t)
+	mg, err := NewMigrator(dsn, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = mg.Close() })
+	db, err := Open(dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	if err := mg.m.Migrate(9); err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{
+		`INSERT INTO users (id, external_sub, email) VALUES (1, 'a', 'a@example.test')`,
+		`INSERT INTO workspaces (id, name, created_by) VALUES (1, 'A', 1)`,
+		`INSERT INTO audit_logs (workspace_id, user_id, action, entity_type, entity_id, meta, created_at) VALUES
+			(1, 1, 'mcp.collection.create', 'collection', '7', '{"name":"Say \\"hi\\""}', '2026-01-02 03:04:05.678'),
+			(1, 99, 'mcp.request.create', 'request', '8', '{"name":"List","method":"GET"}', '2026-01-02 03:04:06'),
+			(1, 1, 'mcp.request.update', 'request', '8', '{"name":"List","method":"POST"}', '2026-01-02 03:04:07'),
+			(1, 1, 'mcp.request.delete', 'request', '8', '{"name":"List"}', '2026-01-02 03:04:08'),
+			(1, 1, 'run.start', 'run', '1', NULL, '2026-01-02 03:04:09'),
+			(2, 1, 'mcp.request.create', 'request', '9', '{"name":"Gone workspace"}', '2026-01-02 03:04:10')`,
+	} {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := mg.Up(); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := db.Query(`SELECT CONCAT_WS('|', workspace_id, COALESCE(user_id, '-'), tool, action, status, summary, client, created_at,
+		detail->>'$.items[0].type', detail->>'$.items[0].id', detail->>'$.items[0].name', detail->>'$.items[0].method', detail->>'$.items[0].outcome') FROM mcp_activities ORDER BY id`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = rows.Close() }()
+	var got []string
+	for rows.Next() {
+		var s string
+		if err := rows.Scan(&s); err != nil {
+			t.Fatal(err)
+		}
+		got = append(got, s)
+	}
+	want := []string{
+		`1|1|create_collection|create|done|Created the collection "Say "hi""||2026-01-02 03:04:05.678|collection|7|Say "hi"||created`,
+		`1|-|create_requests|create|done|Added the request "List"||2026-01-02 03:04:06.000|request|8|List|GET|created`,
+		`1|1|update_request|update|done|Changed the request "List"||2026-01-02 03:04:07.000|request|8|List|POST|updated`,
+		`1|1|delete_requests|delete|done|Deleted the request "List"||2026-01-02 03:04:08.000|request|8|List||deleted`,
+	}
+	if err := rows.Err(); err != nil || !slices.Equal(got, want) {
+		t.Errorf("activities (%v):\n%s\nwant:\n%s", err, strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
 }

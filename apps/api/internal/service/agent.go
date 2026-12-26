@@ -225,14 +225,15 @@ func (s *Service) AddRequests(ctx context.Context, a domain.Actor, collectionID 
 
 // EditRequest changes a request with edit, which gets the stored definition
 // (editor). The change is refused with a DuplicateRequestError if it would make
-// the request a duplicate of another one.
-func (s *Service) EditRequest(ctx context.Context, a domain.Actor, id uint64, variantOf *uint64, edit func(*domain.RequestSpec) error) (domain.Request, error) {
+// the request a duplicate of another one. It returns the request as it was and
+// as it is now.
+func (s *Service) EditRequest(ctx context.Context, a domain.Actor, id uint64, variantOf *uint64, edit func(*domain.RequestSpec) error) (before, after domain.Request, err error) {
 	if err := a.Require(domain.RoleEditor); err != nil {
-		return domain.Request{}, err
+		return before, after, err
 	}
 	envs, err := s.ListEnvironments(ctx, a)
 	if err != nil {
-		return domain.Request{}, err
+		return before, after, err
 	}
 	err = s.store.Tx(ctx, func(q *repository.Queries) error {
 		idx, err := loadRequestIndex(ctx, q, a, envs)
@@ -261,20 +262,29 @@ func (s *Service) EditRequest(ctx context.Context, a domain.Actor, id uint64, va
 		if d := idx.duplicate(&spec, variantOf); d != nil {
 			// What was a variant before may stay one.
 			moved := !idx.matcher.Fingerprint(&spec).SameEndpoint(stored.print)
-			before := idx.duplicate(&stored.request.RequestSpec, variantOf)
-			if moved || d.Identical && (before == nil || !before.Identical) {
+			was := idx.duplicate(&stored.request.RequestSpec, variantOf)
+			if moved || d.Identical && (was == nil || !was.Identical) {
 				return d
 			}
 		}
 		if err := replaceRequest(ctx, q, a, id, spec, columns); err != nil {
 			return err
 		}
-		return s.audit(ctx, q, a, domain.AuditMCPRequestUpdate, "request", id, map[string]any{"name": spec.Name, "method": spec.Method})
+		if err := s.audit(ctx, q, a, domain.AuditMCPRequestUpdate, "request", id, map[string]any{"name": spec.Name, "method": spec.Method}); err != nil {
+			return err
+		}
+		row, err := q.GetRequest(ctx, repository.GetRequestParams{ID: id, WorkspaceID: a.WorkspaceID})
+		if err != nil {
+			return lookup(err, "request")
+		}
+		before = stored.request
+		after, err = decodeRequest(row)
+		return err
 	})
 	if err != nil {
-		return domain.Request{}, err
+		return domain.Request{}, domain.Request{}, err
 	}
-	return s.GetRequest(ctx, a, id)
+	return before, after, nil
 }
 
 func cloneSpec(spec domain.RequestSpec) (domain.RequestSpec, error) {
@@ -297,12 +307,14 @@ type RequestToRemove struct {
 }
 
 // RemoveRequests deletes requests, all or none (editor). Requests used by an
-// automation test are kept: deleting them would break the test.
-func (s *Service) RemoveRequests(ctx context.Context, a domain.Actor, items []RequestToRemove) error {
+// automation test are kept: deleting them would break the test. It returns the
+// deleted requests.
+func (s *Service) RemoveRequests(ctx context.Context, a domain.Actor, items []RequestToRemove) ([]domain.Request, error) {
 	if err := a.Require(domain.RoleEditor); err != nil {
-		return err
+		return nil, err
 	}
-	return s.store.Tx(ctx, func(q *repository.Queries) error {
+	out := make([]domain.Request, len(items))
+	err := s.store.Tx(ctx, func(q *repository.Queries) error {
 		if _, err := q.LockWorkspace(ctx, a.WorkspaceID); err != nil {
 			return lookup(err, "workspace")
 		}
@@ -334,6 +346,9 @@ func (s *Service) RemoveRequests(ctx context.Context, a domain.Actor, items []Re
 			if flow, used := usedBy[it.ID]; used {
 				v.Addf(field+".id", "is used by the automation test %q; remove it there first", flow)
 			}
+			if out[i], err = decodeRequest(row); err != nil {
+				return err
+			}
 		}
 		if err := v.Err(); err != nil {
 			return err
@@ -349,4 +364,8 @@ func (s *Service) RemoveRequests(ctx context.Context, a domain.Actor, items []Re
 		}
 		return nil
 	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
 }

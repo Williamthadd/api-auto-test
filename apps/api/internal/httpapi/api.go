@@ -70,6 +70,8 @@ func (h *api) registerRoutes(v1 *gin.RouterGroup) {
 	ws.POST("/allowlist", h.handle(h.addAllowlist))
 	ws.DELETE("/allowlist/:id", h.handle(h.removeAllowlist))
 	ws.GET("/audit-logs", h.handle(h.listAuditLogs))
+	ws.GET("/mcp-activities", h.handle(h.listMCPActivities))
+	ws.GET("/mcp-activities/:id", h.handle(h.getMCPActivity))
 
 	ws.GET("/collections", h.handle(h.tree))
 	ws.POST("/collections", h.handle(h.createCollection))

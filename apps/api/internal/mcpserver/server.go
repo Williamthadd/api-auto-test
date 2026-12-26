@@ -6,6 +6,8 @@
 // has to the rest of the app, contains no method that sends a request or starts
 // a run. Second, it shows no credentials: auth profiles are a name and a type,
 // and credentials inside requests and variables are replaced by a mark.
+//
+// Every tool call is written to the activity log of the workspace (activity.go).
 package mcpserver
 
 import (
@@ -38,8 +40,10 @@ type Backend interface {
 	ListAuthProfiles(ctx context.Context, a domain.Actor) ([]domain.AuthProfile, error)
 	EnsureCollection(ctx context.Context, a domain.Actor, parentID *uint64, name string) (domain.Collection, bool, error)
 	AddRequests(ctx context.Context, a domain.Actor, collectionID uint64, items []service.NewRequest, preview bool) ([]service.AddedRequest, error)
-	EditRequest(ctx context.Context, a domain.Actor, id uint64, variantOf *uint64, edit func(*domain.RequestSpec) error) (domain.Request, error)
-	RemoveRequests(ctx context.Context, a domain.Actor, items []service.RequestToRemove) error
+	EditRequest(ctx context.Context, a domain.Actor, id uint64, variantOf *uint64, edit func(*domain.RequestSpec) error) (before, after domain.Request, err error)
+	RemoveRequests(ctx context.Context, a domain.Actor, items []service.RequestToRemove) ([]domain.Request, error)
+	StartMCPActivity(ctx context.Context, a domain.Actor, tool string, action domain.MCPAction, summary, client string) (uint64, error)
+	FinishMCPActivity(ctx context.Context, a domain.Actor, id uint64, o service.MCPActivityOutcome) error
 }
 
 // Caller is the person whose AI tool is connected.
@@ -63,7 +67,8 @@ const instructions = `Bichon Test stores API requests in collections (folders). 
 - Write hosts and values that change as variables, {{baseUrl}}/orders/{{orderId}}. list_environments shows which exist. The person creates missing ones in the app.
 - Never write a password, token or key into a request. Use an auth profile (list_auth_profiles) or a variable such as {{token}}.
 - [[hidden]] stands for a credential that is stored but not shown. It stays as it is when you leave the field out of an update.
-- Before deleting, make sure that the person asked for exactly these requests to be deleted.`
+- Before deleting, make sure that the person asked for exactly these requests to be deleted.
+- The app keeps a log of every call for the person.`
 
 const maxItems = 100
 
@@ -89,6 +94,7 @@ func Handler(b Backend, logger *slog.Logger, maxBodyBytes int64) http.Handler {
 func newServer(s *server, schemas *mcp.SchemaCache) *mcp.Server {
 	m := mcp.NewServer(&mcp.Implementation{Name: "bichon-test", Title: "Bichon Test", Version: version.Get().Version},
 		&mcp.ServerOptions{Instructions: instructions, Capabilities: &mcp.ServerCapabilities{}, SchemaCache: schemas})
+	m.AddReceivingMiddleware(s.record)
 	no, yes := false, true
 	read := func(title string) *mcp.ToolAnnotations {
 		return &mcp.ToolAnnotations{Title: title, ReadOnlyHint: true, IdempotentHint: true, DestructiveHint: &no, OpenWorldHint: &no}
@@ -122,6 +128,7 @@ func newServer(s *server, schemas *mcp.SchemaCache) *mcp.Server {
 // tool registers a tool whose result is plain JSON text.
 func tool[In any](m *mcp.Server, s *server, t *mcp.Tool, run func(context.Context, In) (any, error)) {
 	mcp.AddTool(m, t, func(ctx context.Context, _ *mcp.CallToolRequest, in In) (*mcp.CallToolResult, any, error) {
+		callFrom(ctx).started = true
 		out, err := run(ctx, in)
 		if err != nil {
 			return nil, nil, s.explain(ctx, t.Name, err)
@@ -146,6 +153,7 @@ func (s *server) explain(ctx context.Context, toolName string, err error) error 
 	case errors.Is(err, domain.ErrInvalid), errors.Is(err, domain.ErrNotFound), errors.Is(err, domain.ErrConflict), errors.Is(err, domain.ErrForbidden):
 		return err
 	}
+	callFrom(ctx).failed = true
 	s.logger.ErrorContext(ctx, "mcp tool failed", "tool", toolName, "error", err)
 	return errors.New("the app could not do this because of an internal error; its log has the details")
 }
@@ -168,7 +176,11 @@ type workspaceArg struct {
 	WorkspaceID *uint64 `json:"workspaceId,omitempty" jsonschema:"only needed if there are several workspaces"`
 }
 
-func (s *server) actor(ctx context.Context, in workspaceArg) (domain.Actor, error) {
+// resolveActor finds the workspace of a call before its tool runs, from the raw
+// arguments: a call that is refused for other arguments is recorded there too.
+func (s *server) resolveActor(ctx context.Context, arguments json.RawMessage) (domain.Actor, error) {
+	var in workspaceArg
+	_ = json.Unmarshal(arguments, &in) // the schema check reports what is wrong
 	id := in.WorkspaceID
 	if id == nil {
 		all, err := s.backend.ListWorkspaces(ctx, s.caller.User)
@@ -186,6 +198,10 @@ func (s *server) actor(ctx context.Context, in workspaceArg) (domain.Actor, erro
 	}
 	return s.backend.ResolveActor(ctx, s.caller.User, *id, s.caller.IP)
 }
+
+// workspace is where the call works and is recorded. Tools take it from here
+// and not from their input, so the two cannot differ.
+func (c *call) workspace() (domain.Actor, error) { return c.actor, c.actorErr }
 
 // --- reading ------------------------------------------------------------
 
@@ -234,7 +250,8 @@ func fullURL(r domain.Request) string {
 }
 
 func (s *server) listRequests(ctx context.Context, in listRequestsInput) (any, error) {
-	a, err := s.actor(ctx, in.workspaceArg)
+	c := callFrom(ctx)
+	a, err := c.workspace()
 	if err != nil {
 		return nil, err
 	}
@@ -267,6 +284,7 @@ func (s *server) listRequests(ctx context.Context, in listRequestsInput) (any, e
 			out.Requests = append(out.Requests, row(r))
 		}
 	}
+	c.done(nil, "Listed %s in %s", plural(len(out.Requests), "request"), plural(len(out.Collections), "collection"))
 	return out, nil
 }
 
@@ -276,7 +294,9 @@ type getRequestInput struct {
 }
 
 func (s *server) getRequest(ctx context.Context, in getRequestInput) (any, error) {
-	a, err := s.actor(ctx, in.workspaceArg)
+	c := callFrom(ctx)
+	c.attempt = fmt.Sprintf("read request %d", in.ID)
+	a, err := c.workspace()
 	if err != nil {
 		return nil, err
 	}
@@ -284,11 +304,13 @@ func (s *server) getRequest(ctx context.Context, in getRequestInput) (any, error
 	if err != nil {
 		return nil, err
 	}
+	c.done([]domain.MCPItem{item(r, domain.MCPItemRead)}, "Read the request %s", quoteName(r.Name))
 	return view(r), nil
 }
 
 func (s *server) listEnvironments(ctx context.Context, in workspaceArg) (any, error) {
-	a, err := s.actor(ctx, in)
+	c := callFrom(ctx)
+	a, err := c.workspace()
 	if err != nil {
 		return nil, err
 	}
@@ -319,11 +341,13 @@ func (s *server) listEnvironments(ctx context.Context, in workspaceArg) (any, er
 			out[i].Variables = append(out[i].Variables, shown)
 		}
 	}
+	c.done(nil, "Listed the variables of %s", plural(len(out), "environment"))
 	return map[string]any{"environments": out}, nil
 }
 
 func (s *server) listAuthProfiles(ctx context.Context, in workspaceArg) (any, error) {
-	a, err := s.actor(ctx, in)
+	c := callFrom(ctx)
+	a, err := c.workspace()
 	if err != nil {
 		return nil, err
 	}
@@ -342,6 +366,7 @@ func (s *server) listAuthProfiles(ctx context.Context, in workspaceArg) (any, er
 	for i, p := range profiles {
 		out[i] = profile{ID: p.ID, Name: hideText(p.Name), Type: string(p.Type)}
 	}
+	c.done(nil, "Listed %s: names and types only", plural(len(out), "auth profile"))
 	return map[string]any{"authProfiles": out}, nil
 }
 
@@ -354,15 +379,24 @@ type createCollectionInput struct {
 }
 
 func (s *server) createCollection(ctx context.Context, in createCollectionInput) (any, error) {
-	a, err := s.actor(ctx, in.workspaceArg)
+	c := callFrom(ctx)
+	c.attempt = "create the collection " + quoteName(in.Name)
+	a, err := c.workspace()
 	if err != nil {
 		return nil, err
 	}
-	c, created, err := s.backend.EnsureCollection(ctx, a, in.ParentID, in.Name)
+	col, created, err := s.backend.EnsureCollection(ctx, a, in.ParentID, in.Name)
 	if err != nil {
 		return nil, err
 	}
-	return map[string]any{"id": c.ID, "name": c.Name, "created": created}, nil
+	it := domain.MCPItem{Type: "collection", ID: col.ID, Name: hideText(col.Name), Outcome: domain.MCPItemCreated}
+	if created {
+		c.done([]domain.MCPItem{it}, "Created the collection %s", quoteName(col.Name))
+	} else {
+		c.unchanged, it.Outcome = true, domain.MCPItemSkipped
+		c.done([]domain.MCPItem{it}, "The collection %s exists already", quoteName(col.Name))
+	}
+	return map[string]any{"id": col.ID, "name": col.Name, "created": created}, nil
 }
 
 type newRequest struct {
@@ -387,10 +421,17 @@ func checkCount(field string, n int) error {
 }
 
 func (s *server) createRequests(ctx context.Context, in createRequestsInput) (any, error) {
+	c := callFrom(ctx)
+	names := make([]string, len(in.Requests))
+	for i, r := range in.Requests {
+		names[i] = r.Name
+	}
+	c.attempt = "add " + quoteNames(names)
 	if err := checkCount("requests", len(in.Requests)); err != nil {
+		c.attempt = "add " + plural(len(in.Requests), "request")
 		return nil, err
 	}
-	a, err := s.actor(ctx, in.workspaceArg)
+	a, err := c.workspace()
 	if err != nil {
 		return nil, err
 	}
@@ -423,17 +464,78 @@ func (s *server) createRequests(ctx context.Context, in createRequestsInput) (an
 		Skipped  []skipped    `json:"skipped"`
 		Warnings []string     `json:"warnings,omitempty"`
 	}{in.Preview, []requestRow{}, []skipped{}, nil}
-	var added []domain.Request
+	var stored []domain.Request
 	for _, r := range results {
 		if r.Duplicate != nil {
 			out.Skipped = append(out.Skipped, skipped{Name: r.Request.Name, Reason: duplicateReason(r.Duplicate)})
 			continue
 		}
-		added = append(added, r.Request)
+		stored = append(stored, r.Request)
 		out.Added = append(out.Added, row(r.Request))
 	}
-	out.Warnings, err = s.warnings(ctx, a, added)
-	return out, err
+	s.recordAdded(ctx, c, in, results, stored)
+	out.Warnings = s.warnings(ctx, c, stored)
+	return out, nil
+}
+
+// recordAdded records what create_requests did.
+func (s *server) recordAdded(ctx context.Context, c *call, in createRequestsInput, results []service.AddedRequest, stored []domain.Request) {
+	profiles := s.profileNames(ctx, c.actor, stored...)
+	items := make([]domain.MCPItem, len(results))
+	names := make([]string, len(stored))
+	for i, r := range stored {
+		names[i] = r.Name
+	}
+	for i, r := range results {
+		switch items[i] = item(r.Request, domain.MCPItemCreated); {
+		case r.Duplicate != nil:
+			items[i].Outcome, items[i].Reason = domain.MCPItemSkipped, hideMessage(duplicateReason(r.Duplicate))
+			items[i].ID = r.Duplicate.Existing.ID
+			continue
+		case in.Preview:
+			items[i].Outcome = domain.MCPItemWouldBeNew
+		}
+		items[i].Changes = added(r.Request, profiles)
+	}
+	c.unchanged = in.Preview || len(stored) == 0
+	skipped := len(results) - len(stored)
+	switch {
+	case len(stored) == 0:
+		c.done(items, "Added nothing: %s already", existing(skipped))
+	case in.Preview:
+		c.done(items, "Preview, nothing saved: would add %s", quoteNames(names))
+	default:
+		c.done(items, "Added %s", quoteNames(names))
+		if where := s.collectionName(ctx, c.actor, in.CollectionID); where != "" {
+			c.summary += " to " + where
+		}
+	}
+	if skipped > 0 && len(stored) > 0 {
+		c.summary += fmt.Sprintf("; skipped %s already", existing(skipped))
+	}
+}
+
+// existing is "1 request that exists" or "2 requests that exist".
+func existing(n int) string {
+	if n == 1 {
+		return "1 request that exists"
+	}
+	return fmt.Sprintf("%d requests that exist", n)
+}
+
+// collectionName is only for the log, so an error does not count.
+func (s *server) collectionName(ctx context.Context, a domain.Actor, id uint64) string {
+	tree, err := s.backend.Tree(ctx, a)
+	if err != nil {
+		s.logger.WarnContext(ctx, "collection name for the mcp activity", "error", err)
+		return ""
+	}
+	for _, col := range tree.Collections {
+		if col.ID == id {
+			return quoteName(col.Name)
+		}
+	}
+	return ""
 }
 
 type updateRequestInput struct {
@@ -446,11 +548,14 @@ type updateRequestInput struct {
 }
 
 func (s *server) updateRequest(ctx context.Context, in updateRequestInput) (any, error) {
-	a, err := s.actor(ctx, in.workspaceArg)
+	c := callFrom(ctx)
+	c.attempt = fmt.Sprintf("change request %d", in.ID)
+	a, err := c.workspace()
 	if err != nil {
 		return nil, err
 	}
-	r, err := s.backend.EditRequest(ctx, a, in.ID, in.VariantOf, func(spec *domain.RequestSpec) error {
+	before, r, err := s.backend.EditRequest(ctx, a, in.ID, in.VariantOf, func(spec *domain.RequestSpec) error {
+		c.attempt = fmt.Sprintf("change the request %s", quoteName(spec.Name))
 		if in.Name != nil {
 			spec.Name = *in.Name
 		}
@@ -466,14 +571,17 @@ func (s *server) updateRequest(ctx context.Context, in updateRequestInput) (any,
 	if err != nil {
 		return nil, err
 	}
-	warnings, err := s.warnings(ctx, a, []domain.Request{r})
-	if err != nil {
-		return nil, err
+	it := item(r, domain.MCPItemUpdated)
+	it.Changes = changes(before, r, s.profileNames(ctx, a, before, r))
+	if c.unchanged = len(it.Changes) == 0; c.unchanged {
+		c.done([]domain.MCPItem{it}, "Saved the request %s as it was", quoteName(r.Name))
+	} else {
+		c.done([]domain.MCPItem{it}, "Changed the request %s: %s", quoteName(before.Name), fieldNames(it.Changes))
 	}
 	return struct {
 		Saved    requestView `json:"saved"`
 		Warnings []string    `json:"warnings,omitempty"`
-	}{view(r), warnings}, nil
+	}{view(r), s.warnings(ctx, c, []domain.Request{r})}, nil
 }
 
 type deleteRequestsInput struct {
@@ -485,32 +593,45 @@ type deleteRequestsInput struct {
 }
 
 func (s *server) deleteRequests(ctx context.Context, in deleteRequestsInput) (any, error) {
+	c := callFrom(ctx)
+	items, names := make([]service.RequestToRemove, len(in.Requests)), make([]string, len(in.Requests))
+	for i, r := range in.Requests {
+		items[i], names[i] = service.RequestToRemove{ID: r.ID, Name: r.Name}, r.Name
+	}
+	c.attempt = "delete " + quoteNames(names)
 	if err := checkCount("requests", len(in.Requests)); err != nil {
+		c.attempt = "delete " + plural(len(in.Requests), "request")
 		return nil, err
 	}
-	a, err := s.actor(ctx, in.workspaceArg)
+	a, err := c.workspace()
 	if err != nil {
 		return nil, err
 	}
-	items := make([]service.RequestToRemove, len(in.Requests))
-	for i, r := range in.Requests {
-		items[i] = service.RequestToRemove{ID: r.ID, Name: r.Name}
-	}
-	if err := s.backend.RemoveRequests(ctx, a, items); err != nil {
+	removed, err := s.backend.RemoveRequests(ctx, a, items)
+	if err != nil {
 		return nil, err
 	}
+	profiles := s.profileNames(ctx, a, removed...)
+	gone := make([]domain.MCPItem, len(removed))
+	for i, r := range removed {
+		gone[i] = item(r, domain.MCPItemDeleted)
+		gone[i].Changes = deleted(r, profiles)
+	}
+	c.done(gone, "Deleted %s", quoteNames(names))
 	return map[string]any{"deleted": in.Requests}, nil
 }
 
 // warnings names the two things the person has to look at: credentials written
-// into requests and variables that no environment has.
-func (s *server) warnings(ctx context.Context, a domain.Actor, requests []domain.Request) ([]string, error) {
+// into requests and variables that no environment has. The requests are saved
+// by now, so an error here must not look as if they were not.
+func (s *server) warnings(ctx context.Context, c *call, requests []domain.Request) []string {
 	if len(requests) == 0 {
-		return nil, nil
+		return nil
 	}
-	envs, err := s.backend.ListEnvironments(ctx, a)
+	envs, err := s.backend.ListEnvironments(ctx, c.actor)
 	if err != nil {
-		return nil, err
+		s.logger.ErrorContext(ctx, "environments for the mcp warnings", "error", err)
+		return []string{"The app could not check which variables are missing."}
 	}
 	known := map[string]bool{}
 	for _, e := range envs {
@@ -523,10 +644,7 @@ func (s *server) warnings(ctx context.Context, a domain.Actor, requests []domain
 		if c := view(r).Credentials; len(c) > 0 {
 			out = append(out, fmt.Sprintf("%q holds a credential as plain text in: %s. Use an auth profile or a variable instead.", r.Name, strings.Join(c, ", ")))
 		}
-		text, err := json.Marshal(r.RequestSpec)
-		if err != nil {
-			return nil, fmt.Errorf("read request: %w", err)
-		}
+		text, _ := json.Marshal(r.RequestSpec) // it was just saved as JSON
 		for _, t := range template.FindAllString(string(text), -1) {
 			name := strings.TrimSpace(strings.Trim(t, "{}"))
 			if domain.IdentifierRe.MatchString(name) && !known[name] && !slices.Contains(missing, name) {
@@ -537,5 +655,8 @@ func (s *server) warnings(ctx context.Context, a domain.Actor, requests []domain
 	if len(missing) > 0 {
 		out = append(out, "No environment has these variables yet, the person has to add them in the app: "+strings.Join(missing, ", ")+".")
 	}
-	return out, nil
+	for _, w := range out {
+		c.detail.Warnings = append(c.detail.Warnings, hideMessage(w))
+	}
+	return out
 }

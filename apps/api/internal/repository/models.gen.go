@@ -218,6 +218,140 @@ func AllLoadProfilesKindValues() []LoadProfilesKind {
 	}
 }
 
+type McpActivitiesAction string
+
+const (
+	McpActivitiesActionRead    McpActivitiesAction = "read"
+	McpActivitiesActionCreate  McpActivitiesAction = "create"
+	McpActivitiesActionUpdate  McpActivitiesAction = "update"
+	McpActivitiesActionDelete  McpActivitiesAction = "delete"
+	McpActivitiesActionUnknown McpActivitiesAction = "unknown"
+)
+
+func (e *McpActivitiesAction) Scan(src interface{}) error {
+	switch s := src.(type) {
+	case []byte:
+		*e = McpActivitiesAction(s)
+	case string:
+		*e = McpActivitiesAction(s)
+	default:
+		return fmt.Errorf("unsupported scan type for McpActivitiesAction: %T", src)
+	}
+	return nil
+}
+
+type NullMcpActivitiesAction struct {
+	McpActivitiesAction McpActivitiesAction
+	Valid               bool // Valid is true if McpActivitiesAction is not NULL
+}
+
+// Scan implements the Scanner interface.
+func (ns *NullMcpActivitiesAction) Scan(value interface{}) error {
+	if value == nil {
+		ns.McpActivitiesAction, ns.Valid = "", false
+		return nil
+	}
+	ns.Valid = true
+	return ns.McpActivitiesAction.Scan(value)
+}
+
+// Value implements the driver Valuer interface.
+func (ns NullMcpActivitiesAction) Value() (driver.Value, error) {
+	if !ns.Valid {
+		return nil, nil
+	}
+	return string(ns.McpActivitiesAction), nil
+}
+
+func (e McpActivitiesAction) Valid() bool {
+	switch e {
+	case McpActivitiesActionRead,
+		McpActivitiesActionCreate,
+		McpActivitiesActionUpdate,
+		McpActivitiesActionDelete,
+		McpActivitiesActionUnknown:
+		return true
+	}
+	return false
+}
+
+func AllMcpActivitiesActionValues() []McpActivitiesAction {
+	return []McpActivitiesAction{
+		McpActivitiesActionRead,
+		McpActivitiesActionCreate,
+		McpActivitiesActionUpdate,
+		McpActivitiesActionDelete,
+		McpActivitiesActionUnknown,
+	}
+}
+
+type McpActivitiesStatus string
+
+const (
+	McpActivitiesStatusStarted   McpActivitiesStatus = "started"
+	McpActivitiesStatusDone      McpActivitiesStatus = "done"
+	McpActivitiesStatusUnchanged McpActivitiesStatus = "unchanged"
+	McpActivitiesStatusRefused   McpActivitiesStatus = "refused"
+	McpActivitiesStatusFailed    McpActivitiesStatus = "failed"
+)
+
+func (e *McpActivitiesStatus) Scan(src interface{}) error {
+	switch s := src.(type) {
+	case []byte:
+		*e = McpActivitiesStatus(s)
+	case string:
+		*e = McpActivitiesStatus(s)
+	default:
+		return fmt.Errorf("unsupported scan type for McpActivitiesStatus: %T", src)
+	}
+	return nil
+}
+
+type NullMcpActivitiesStatus struct {
+	McpActivitiesStatus McpActivitiesStatus
+	Valid               bool // Valid is true if McpActivitiesStatus is not NULL
+}
+
+// Scan implements the Scanner interface.
+func (ns *NullMcpActivitiesStatus) Scan(value interface{}) error {
+	if value == nil {
+		ns.McpActivitiesStatus, ns.Valid = "", false
+		return nil
+	}
+	ns.Valid = true
+	return ns.McpActivitiesStatus.Scan(value)
+}
+
+// Value implements the driver Valuer interface.
+func (ns NullMcpActivitiesStatus) Value() (driver.Value, error) {
+	if !ns.Valid {
+		return nil, nil
+	}
+	return string(ns.McpActivitiesStatus), nil
+}
+
+func (e McpActivitiesStatus) Valid() bool {
+	switch e {
+	case McpActivitiesStatusStarted,
+		McpActivitiesStatusDone,
+		McpActivitiesStatusUnchanged,
+		McpActivitiesStatusRefused,
+		McpActivitiesStatusFailed:
+		return true
+	}
+	return false
+}
+
+func AllMcpActivitiesStatusValues() []McpActivitiesStatus {
+	return []McpActivitiesStatus{
+		McpActivitiesStatusStarted,
+		McpActivitiesStatusDone,
+		McpActivitiesStatusUnchanged,
+		McpActivitiesStatusRefused,
+		McpActivitiesStatusFailed,
+	}
+}
+
 type RequestsAuthMode string
 
 const (
@@ -1087,6 +1221,20 @@ type LoadProfile struct {
 	Thresholds  json.RawMessage
 	CreatedAt   time.Time
 	UpdatedAt   time.Time
+}
+
+type McpActivity struct {
+	ID          uint64
+	WorkspaceID uint64
+	UserID      sql.NullInt64
+	Tool        string
+	Action      McpActivitiesAction
+	Status      McpActivitiesStatus
+	Summary     string
+	Client      string
+	Detail      dbtypes.NullJSON
+	DurationMs  sql.NullInt32
+	CreatedAt   time.Time
 }
 
 type Request struct {
