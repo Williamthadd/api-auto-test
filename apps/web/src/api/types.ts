@@ -408,6 +408,95 @@ export interface McpActivityPage {
   total: number;
 }
 
+/** How an AI provider can be connected: with an API key or by logging in. */
+export type AiMethod = 'key' | 'login';
+
+/** A company whose AI models the chat can use. */
+export interface AiProvider {
+  id: string;
+  name: string;
+  methods: AiMethod[];
+  /** The user's own connection. The key or login itself never leaves the server. */
+  connection: { method: AiMethod; account: string; connectedAt: string } | null;
+}
+
+export interface AiModel {
+  id: string;
+  name: string;
+}
+
+export interface AiConfirmItem {
+  id: number;
+  name: string;
+  method: string;
+  url: string;
+}
+
+/** What the AI wants to delete. Nothing happens before the person has confirmed it. */
+export interface AiConfirm {
+  callId: string;
+  items: AiConfirmItem[];
+}
+
+export interface AiChat {
+  id: number;
+  title: string;
+  provider: string;
+  model: string;
+  /** The AI is answering, here or in another window. */
+  busy: boolean;
+  confirm: AiConfirm | null;
+  updatedAt: string;
+}
+
+/** A request or automation test that is open beside the chat. */
+export interface AiOpenItem {
+  type: 'request' | 'flow';
+  id: number;
+}
+
+/** Why an answer ended early. */
+export type AiStop = 'stopped' | 'length' | 'refused' | 'error' | 'steps';
+
+export interface AiChatEntry {
+  seq: number;
+  kind: 'user' | 'assistant' | 'result';
+  text: string;
+  createdAt: string;
+  /** Of the user. */
+  open: AiOpenItem | null;
+  /** A token in the message was replaced by a mark, and not passed on to the AI. */
+  masked: boolean;
+  /** Of the assistant: what it said about its progress. */
+  notes: string[];
+  stop: AiStop | null;
+  /** With stop "error": what went wrong. */
+  problem: string;
+  /** Of a result: which tool was called, and how that went. */
+  tool: string;
+  status: McpStatus | null;
+  /** The entry in the AI activity; 0 if there is none. */
+  activityId: number;
+}
+
+export interface AiChatWithEntries extends AiChat {
+  entries: AiChatEntry[];
+}
+
+/** Something that happens while the AI works. At most one field is set. */
+export interface AiChatEvent {
+  entry: AiChatEntry | null;
+  /** More text of the next assistant entry. */
+  text: string;
+  note: string;
+  /** A tool that starts to run. */
+  tool: string;
+  confirm: AiConfirm | null;
+  done: boolean;
+  /** With done: the app failed. */
+  error: string;
+}
+
 export interface MetricSample {
   t: number;
   vus: number;

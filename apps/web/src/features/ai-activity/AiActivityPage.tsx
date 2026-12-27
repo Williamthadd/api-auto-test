@@ -99,8 +99,8 @@ export function AiActivityPage() {
         <div className="max-w-2xl">
           <h2 className="text-lg font-semibold">AI activity</h2>
           <p className="text-sm text-zinc-600 dark:text-zinc-400">
-            What AI tools did here through the MCP server, newest first. Passwords and tokens are
-            shown as [[hidden]]. The list updates by itself.
+            What the AI chat and AI tools connected to the MCP server did here, newest first.
+            Passwords and tokens are shown as [[hidden]]. The list updates by itself.
           </p>
         </div>
         <Field label="Show">
@@ -130,8 +130,8 @@ export function AiActivityPage() {
         (filter === '' ? (
           <EmptyState title="No AI activity yet">
             <p>
-              When an AI tool reads, adds, changes or deletes requests here, you see it on this
-              page. Connect Claude Code from another project with:
+              When an AI reads, adds, changes or deletes requests here, you see it on this page. Use
+              the AI chat on the right, or connect Claude Code from another project with:
             </p>
             <code className="mt-2 block rounded-md bg-zinc-100 p-2 text-left font-mono text-xs break-all text-zinc-700 dark:bg-zinc-900 dark:text-zinc-300">
               claude mcp add --transport http --scope user bichon-test {window.location.origin}

@@ -2,8 +2,8 @@
 
 Design API requests Postman-style (REST, GraphQL, WebSocket), connect them into **automation tests** that
 run in order and pass values along, **send the rows of a spreadsheet** as JSON bodies, and run **load,
-stress, spike and soak tests** against them with [k6](https://k6.io). An AI such as Claude Code can **add and change
-requests from your other projects** over MCP. Self-hostable: a Go API and worker, a React UI, MySQL and Redis.
+stress, spike and soak tests** against them with [k6](https://k6.io). An **AI chat** creates and changes requests and automation
+tests for you, and an AI such as Claude Code can do the same **from your other projects** over MCP. Self-hostable: a Go API and worker, a React UI, MySQL and Redis.
 
 > Status: **phase 8 (hardening and docs)**. All phases of [docs/PROMPT.md](docs/PROMPT.md) §10 have
 > a working core. The list of what is **not** built yet is at the end of this file.
@@ -189,6 +189,35 @@ curl -s -H "$J" -X POST $API/runs -d "{\"requestId\":$REQ,\"environmentId\":$ENV
 ```
 
 The full API is in [docs/api.md](docs/api.md).
+
+## Let the AI chat do it
+
+**✦ AI chat** at the top right opens a chat beside the page. Tell it what to create, change or delete:
+
+- *"Add these routes to a new collection named Orders: GET /orders, POST /orders with an example body"*
+- *"Add a page parameter to this request"* (it knows which request or automation test is open)
+- *"Create an automation test that logs in and then loads the profile with the token"*
+
+To start, choose a provider in the panel and connect it:
+
+| Provider | How to connect |
+| --- | --- |
+| Claude | An API key from the [Claude Console](https://platform.claude.com/settings/keys). A Claude Pro or Max subscription cannot be used here: Anthropic does not allow it for other apps |
+
+The key is checked, stored encrypted, and never shown again. The provider bills what the chat uses.
+
+- **It asks before it deletes.** A box in the chat lists the requests with **Delete** and **Keep**. The server
+  deletes nothing without that click, whatever the AI says.
+- **It cannot send requests or run tests**, just like an AI over MCP: the same tools, rules and limits as in
+  the next section apply. Everything it does is also listed under **AI activity**.
+- **You see each change** with the values before and after, right in the chat. If you have unsaved edits in the
+  same request, it says so.
+- **Values taken from a response are a guess**, because the AI has not seen one. The page of the automation test
+  lists them; check them on the first run.
+- **What the provider gets:** your messages, and what the AI reads with its tools: names, URLs, parameters and
+  bodies of the saved requests. Known credentials are replaced by `[[hidden]]` first, in your messages too. A
+  secret in a field with a harmless name can still be seen.
+- You can close the panel while the AI works. Closing the page stops it.
 
 ## Let an AI in another project manage requests (MCP)
 

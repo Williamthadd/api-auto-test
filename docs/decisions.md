@@ -810,3 +810,13 @@ the user and not to a workspace, checked with the provider when they are saved, 
 only be used with an API key: Anthropic does not allow other apps to log in with a Claude subscription. If the
 model declines a harmless task, Anthropic's API may let another Claude model answer (`fallbacks: "default"`).
 `AI_TEST_PROVIDER_URL` points the chat to a fake provider for tests and is refused in production.
+
+**D129. The AI chat goes on without its panel.** What runs is kept outside React (`features/ai-chat/session.ts`), so
+closing the panel or opening another page does not stop the AI; closing the window does, after a warning. Entries are
+server data in the query cache; what is streamed is only shown until the stored entry arrives. The shown chat is
+remembered over a reload, because the AI may be waiting for an answer about a delete. After each change the lists and
+the open request are loaded again. Unsaved edits are never replaced: the card warns and offers to discard them.
+
+**D130. Answers of the AI have no links and no pictures.** The text can be influenced by what is in saved requests. A
+picture would send data to any host as soon as it is shown, and a link with one click. So `Markdown.tsx` knows only
+paragraphs, lists, headings, code and emphasis, makes React elements (never HTML), and shows an address as text.

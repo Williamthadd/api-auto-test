@@ -30,5 +30,12 @@ export const qk = {
   /** With the status, because the details come when the call ends. */
   mcpActivity: (ws: number, id: number, status: string) =>
     ['ws', ws, 'mcp-activity', id, status] as const,
+  /** The AI providers belong to the user, not to a workspace. */
+  aiProviders: ['ai', 'providers'] as const,
+  /** With the time of the connection, because another account can have other models. */
+  aiModels: (provider: string, connectedAt: string) =>
+    ['ai', 'models', provider, connectedAt] as const,
+  aiChats: (ws: number) => ['ws', ws, 'ai-chats'] as const,
+  aiChat: (ws: number, id: number) => ['ws', ws, 'ai-chat', id] as const,
   runLogs: (ws: number, id: string) => ['ws', ws, 'run', id, 'logs'] as const,
 };

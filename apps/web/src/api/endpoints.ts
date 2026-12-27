@@ -1,4 +1,4 @@
-import { apiFetch } from './client';
+import { ApiError, apiFetch, apiStream } from './client';
 import {
   parseAuthProfile,
   parseAuthProfiles,
@@ -14,6 +14,11 @@ import {
   parseLoadProfile,
   parseLoadProfiles,
   parseLogs,
+  parseAiChatEvent,
+  parseAiChats,
+  parseAiChatWithEntries,
+  parseAiModels,
+  parseAiProviders,
   parseMcpActivityPage,
   parseMcpActivityWithDetail,
   parseMe,
@@ -44,6 +49,12 @@ import type {
   Flow,
   FlowSpec,
   LoadProfile,
+  AiChat,
+  AiChatEvent,
+  AiChatWithEntries,
+  AiModel,
+  AiOpenItem,
+  AiProvider,
   McpActivityPage,
   McpActivityWithDetail,
   LoadProfileSpec,
@@ -427,6 +438,76 @@ export async function fetchMcpActivity(
   return parseMcpActivityWithDetail(
     await apiFetch(`${ws(workspaceId)}/mcp-activities/${String(id)}`),
   );
+}
+
+// --- AI chat -----------------------------------------------------------------
+
+export async function fetchAiProviders(): Promise<AiProvider[]> {
+  return parseAiProviders(await apiFetch('/ai/providers'));
+}
+
+/** Connects with an API key, which the server checks with the provider. */
+export async function connectAiProvider(provider: string, key: string): Promise<void> {
+  await call(`/ai/connections/${provider}`, 'PUT', { key });
+}
+
+export async function disconnectAiProvider(provider: string): Promise<void> {
+  await call(`/ai/connections/${provider}`, 'DELETE');
+}
+
+export async function fetchAiModels(provider: string): Promise<AiModel[]> {
+  return parseAiModels(await apiFetch(`/ai/connections/${provider}/models`));
+}
+
+export async function fetchAiChats(workspaceId: number): Promise<AiChat[]> {
+  return parseAiChats(await apiFetch(`${ws(workspaceId)}/ai-chats`));
+}
+
+export async function createAiChat(
+  workspaceId: number,
+  chat: { provider: string; model: string; title: string },
+): Promise<AiChatWithEntries> {
+  return parseAiChatWithEntries(await call(`${ws(workspaceId)}/ai-chats`, 'POST', chat));
+}
+
+export async function fetchAiChat(workspaceId: number, id: number): Promise<AiChatWithEntries> {
+  return parseAiChatWithEntries(await apiFetch(`${ws(workspaceId)}/ai-chats/${String(id)}`));
+}
+
+export async function deleteAiChat(workspaceId: number, id: number): Promise<void> {
+  await call(`${ws(workspaceId)}/ai-chats/${String(id)}`, 'DELETE');
+}
+
+/** What the person says: a message, or whether something may be deleted. */
+export type AiChatInput =
+  { text: string; open: AiOpenItem | null } | { callId: string; approve: boolean };
+
+/** Lets the AI work, and passes on what it does. Aborting the signal stops it. */
+export async function runAiChat(
+  workspaceId: number,
+  id: number,
+  input: AiChatInput,
+  signal: AbortSignal,
+  onEvent: (e: AiChatEvent) => void,
+): Promise<void> {
+  const action = 'callId' in input ? 'decision' : 'messages';
+  let ended = false as boolean;
+  await apiStream(
+    `${ws(workspaceId)}/ai-chats/${String(id)}/${action}`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(input),
+      signal,
+    },
+    (line) => {
+      const e = parseAiChatEvent(line);
+      if (e.error !== '') throw new ApiError(e.error, 500, 'internal_error');
+      ended ||= e.done;
+      onEvent(e);
+    },
+  );
+  if (!ended) throw new ApiError('The connection to the app broke off.', 0, 'network_error');
 }
 
 export async function fetchRun(workspaceId: number, runId: string): Promise<Run> {

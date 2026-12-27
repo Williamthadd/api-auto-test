@@ -1,7 +1,13 @@
 import { create } from 'zustand';
 import { createJSONStorage, persist } from 'zustand/middleware';
 import type { DebugResult, FlowSpec, RequestSpec } from '../api/types';
-import { clamp, RESPONSE_DEFAULT, RESULTS_DEFAULT, SIDEBAR_DEFAULT } from '../lib/layout';
+import {
+  CHAT_DEFAULT,
+  clamp,
+  RESPONSE_DEFAULT,
+  RESULTS_DEFAULT,
+  SIDEBAR_DEFAULT,
+} from '../lib/layout';
 
 /** Panel sizes in px, persisted per viewer. */
 export interface LayoutSizes {
@@ -9,6 +15,14 @@ export interface LayoutSizes {
   responseHeight: number;
   /** Results of an automation test, below its canvas. */
   resultsHeight: number;
+  /** The AI chat on the right. */
+  chatWidth: number;
+}
+
+/** A model of a provider of the AI chat. */
+export interface AiModelChoice {
+  provider: string;
+  model: string;
 }
 
 // Client state only. Server data lives in TanStack Query.
@@ -43,6 +57,12 @@ interface WorkspaceUIState {
   /** Result of the last debug Send, by request id (not persisted). */
   lastSend: Record<number, DebugResult>;
   setLastSend: (requestId: number, result: DebugResult) => void;
+
+  /** Whether the AI chat is shown, and the model for the next chat. */
+  chatOpen: boolean;
+  setChatOpen: (open: boolean) => void;
+  chatModel: AiModelChoice | null;
+  setChatModel: (choice: AiModelChoice) => void;
 
   /** Selected environment per workspace (null = none). */
   environmentByWorkspace: Record<string, number | null>;
@@ -109,9 +129,19 @@ export const useWorkspaceUI = create<WorkspaceUIState>()(
         sidebarWidth: SIDEBAR_DEFAULT,
         responseHeight: RESPONSE_DEFAULT,
         resultsHeight: RESULTS_DEFAULT,
+        chatWidth: CHAT_DEFAULT,
       },
       nudgeLayout: (key, change, min, max) => {
         set((s) => ({ layout: { ...s.layout, [key]: clamp(s.layout[key] + change, min, max) } }));
+      },
+
+      chatOpen: false,
+      setChatOpen: (chatOpen) => {
+        set({ chatOpen });
+      },
+      chatModel: null,
+      setChatModel: (chatModel) => {
+        set({ chatModel });
       },
 
       environmentByWorkspace: {},
@@ -127,8 +157,13 @@ export const useWorkspaceUI = create<WorkspaceUIState>()(
     {
       name: 'aat.workspace-ui',
       storage: createJSONStorage(() => localStorage),
-      // Only the environment choice is persisted; the rest is in-memory.
-      partialize: (s) => ({ environmentByWorkspace: s.environmentByWorkspace, layout: s.layout }),
+      // Only choices of the viewer are persisted; the rest is in-memory.
+      partialize: (s) => ({
+        environmentByWorkspace: s.environmentByWorkspace,
+        layout: s.layout,
+        chatOpen: s.chatOpen,
+        chatModel: s.chatModel,
+      }),
       // Sizes stored by an earlier version may lack a panel that was added since.
       merge: (stored, initial) => {
         const s = (stored ?? {}) as Partial<WorkspaceUIState>;

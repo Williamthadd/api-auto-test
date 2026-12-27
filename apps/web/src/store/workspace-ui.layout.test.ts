@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { RESPONSE_DEFAULT, RESULTS_DEFAULT, SIDEBAR_DEFAULT } from '../lib/layout';
+import { CHAT_DEFAULT, RESPONSE_DEFAULT, RESULTS_DEFAULT, SIDEBAR_DEFAULT } from '../lib/layout';
 import { useWorkspaceUI } from './workspace-ui';
 
 describe('layout sizes in the workspace store', () => {
@@ -9,6 +9,7 @@ describe('layout sizes in the workspace store', () => {
         sidebarWidth: SIDEBAR_DEFAULT,
         responseHeight: RESPONSE_DEFAULT,
         resultsHeight: RESULTS_DEFAULT,
+        chatWidth: CHAT_DEFAULT,
       },
     });
   });
@@ -37,6 +38,7 @@ describe('layout sizes in the workspace store', () => {
       sidebarWidth: 300,
       responseHeight: 200,
       resultsHeight: RESULTS_DEFAULT,
+      chatWidth: CHAT_DEFAULT,
     });
   });
 });

@@ -18,7 +18,9 @@ import {
 } from '../../components/ui';
 import { useWorkspaceUI } from '../../store/workspace-ui';
 import { ResizeHandle } from '../../components/ResizeHandle';
-import { SIDEBAR_MAX, SIDEBAR_MIN } from '../../lib/layout';
+import { CHAT_MAX, CHAT_MIN, SIDEBAR_MAX, SIDEBAR_MIN } from '../../lib/layout';
+import { AiChatPanel } from '../ai-chat/AiChatPanel';
+import { useAiChat } from '../ai-chat/session';
 import { CollectionsTree } from '../collections/CollectionsTree';
 import { EnvironmentsDialog } from '../environments/EnvironmentsDialog';
 import { closeFileSession, isSending, useFileBody } from '../file-body/session';
@@ -43,7 +45,11 @@ export function AppShell() {
   const [envOpen, setEnvOpen] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const sidebarWidth = useWorkspaceUI((s) => s.layout.sidebarWidth);
+  const chatWidth = useWorkspaceUI((s) => s.layout.chatWidth);
   const nudgeLayout = useWorkspaceUI((s) => s.nudgeLayout);
+  const chatOpen = useWorkspaceUI((s) => s.chatOpen);
+  const setChatOpen = useWorkspaceUI((s) => s.setChatOpen);
+  const aiWorks = useAiChat((s) => Object.keys(s.live).length > 0);
   useUnsavedChangesGuard();
 
   if (me.isPending) {
@@ -114,14 +120,30 @@ export function AppShell() {
             {me.data.user.name || me.data.user.email} · {workspace.role}
           </span>
           <ThemeSwitcher />
+          <Button
+            size="sm"
+            aria-expanded={chatOpen}
+            onClick={() => {
+              setChatOpen(!chatOpen);
+            }}
+          >
+            ✦ AI chat
+            {aiWorks && !chatOpen && (
+              <span
+                role="status"
+                aria-label="The AI is working"
+                className="size-1.5 animate-pulse rounded-full bg-indigo-500"
+              />
+            )}
+          </Button>
         </div>
       </header>
-      <div className="flex min-h-0 flex-1">
+      <div className="relative flex min-h-0 flex-1">
         {sidebarOpen && (
           <>
             <aside
               style={{ width: sidebarWidth }}
-              className="flex shrink-0 flex-col border-r border-zinc-200 bg-zinc-50 max-md:absolute max-md:inset-y-12 max-md:left-0 max-md:z-30 max-md:shadow-xl dark:border-zinc-800 dark:bg-zinc-950"
+              className="flex shrink-0 flex-col border-r border-zinc-200 bg-zinc-50 max-md:absolute max-md:inset-y-0 max-md:left-0 max-md:z-30 max-md:shadow-xl dark:border-zinc-800 dark:bg-zinc-950"
             >
               <CollectionsTree workspaceId={ws} />
             </aside>
@@ -141,6 +163,30 @@ export function AppShell() {
             <Outlet />
           </div>
         </main>
+        {chatOpen && (
+          <>
+            <ResizeHandle
+              axis="x"
+              label="Resize AI chat"
+              className="max-md:hidden"
+              onMove={(d) => {
+                nudgeLayout('chatWidth', -d, CHAT_MIN, CHAT_MAX);
+              }}
+            />
+            <aside
+              aria-label="AI chat"
+              style={{ width: chatWidth }}
+              className="flex max-w-full shrink-0 flex-col border-l border-zinc-200 bg-zinc-50 max-md:absolute max-md:inset-y-0 max-md:right-0 max-md:z-30 max-md:shadow-xl dark:border-zinc-800 dark:bg-zinc-950"
+            >
+              <AiChatPanel
+                workspaceId={ws}
+                onClose={() => {
+                  setChatOpen(false);
+                }}
+              />
+            </aside>
+          </>
+        )}
       </div>
       {envOpen && (
         <EnvironmentsDialog
@@ -433,14 +479,16 @@ function RequestTabs({ workspaceId }: { workspaceId: number }) {
 
 /**
  * Warns before leaving the page while anything has unsaved edits (drafts live in memory),
- * or while requests from a file are being sent (the page sends them one by one).
+ * while requests from a file are being sent (the page sends them one by one), or while the
+ * AI works (it stops when the page is closed).
  */
 function useUnsavedChangesGuard() {
   const hasDrafts = useWorkspaceUI(
     (s) => Object.keys(s.drafts).length > 0 || Object.keys(s.flowDrafts).length > 0,
   );
   const sending = useFileBody((s) => Object.values(s.sessions).some((f) => f.sending !== null));
-  const warn = hasDrafts || sending;
+  const aiWorks = useAiChat((s) => Object.keys(s.live).length > 0);
+  const warn = hasDrafts || sending || aiWorks;
   useEffect(() => {
     if (!warn) return;
     const onBeforeUnload = (e: BeforeUnloadEvent) => {

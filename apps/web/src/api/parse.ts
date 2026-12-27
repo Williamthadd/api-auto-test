@@ -1,5 +1,13 @@
 import { ApiError } from './client';
 import type {
+  AiChat,
+  AiChatEntry,
+  AiChatEvent,
+  AiChatWithEntries,
+  AiConfirm,
+  AiConfirmItem,
+  AiModel,
+  AiProvider,
   AuthProfile,
   Collection,
   CollectionTree,
@@ -253,6 +261,90 @@ export function parseMcpActivityWithDetail(v: unknown): McpActivityWithDetail {
       warnings: list(detail.warnings).map(text),
       shortened: detail.shortened === true,
     },
+  };
+}
+
+export function parseAiProviders(v: unknown): AiProvider[] {
+  return list(record(v, 'AI providers').items).map((x) => {
+    const o = record(x, 'AI providers');
+    string(o.id, 'AI providers');
+    string(o.name, 'AI providers');
+    return {
+      ...o,
+      methods: list(o.methods),
+      connection: isRecord(o.connection) ? o.connection : null,
+    } as unknown as AiProvider;
+  });
+}
+
+export function parseAiModels(v: unknown): AiModel[] {
+  return list(record(v, 'AI models').items).map((x) => {
+    const o = record(x, 'AI models');
+    return { id: string(o.id, 'AI models'), name: string(o.name, 'AI models') };
+  });
+}
+
+function parseAiConfirm(v: unknown): AiConfirm | null {
+  if (!isRecord(v)) return null;
+  const items = list(v.items).map((x): AiConfirmItem => {
+    const o = record(x, 'AI chat');
+    return {
+      id: number(o.id, 'AI chat'),
+      name: string(o.name, 'AI chat'),
+      method: string(o.method, 'AI chat'),
+      url: string(o.url, 'AI chat'),
+    };
+  });
+  return { callId: string(v.callId, 'AI chat'), items };
+}
+
+function parseAiChat(v: unknown): AiChat {
+  const o = record(v, 'AI chat');
+  number(o.id, 'AI chat');
+  string(o.title, 'AI chat');
+  return { ...o, busy: o.busy === true, confirm: parseAiConfirm(o.confirm) } as unknown as AiChat;
+}
+
+export function parseAiChats(v: unknown): AiChat[] {
+  return list(record(v, 'AI chats').items).map(parseAiChat);
+}
+
+/** The API leaves out what does not apply to an entry. */
+function parseAiChatEntry(v: unknown): AiChatEntry {
+  const o = record(v, 'AI chat');
+  const text = (x: unknown) => (typeof x === 'string' ? x : '');
+  number(o.seq, 'AI chat');
+  string(o.kind, 'AI chat');
+  return {
+    ...o,
+    text: text(o.text),
+    open: isRecord(o.open) ? o.open : null,
+    masked: o.masked === true,
+    notes: list(o.notes).map(text),
+    stop: typeof o.stop === 'string' ? o.stop : null,
+    problem: text(o.problem),
+    tool: text(o.tool),
+    status: typeof o.status === 'string' ? o.status : null,
+    activityId: typeof o.activityId === 'number' ? o.activityId : 0,
+  } as unknown as AiChatEntry;
+}
+
+export function parseAiChatWithEntries(v: unknown): AiChatWithEntries {
+  const entries = list(record(v, 'AI chat').entries).map(parseAiChatEntry);
+  return { ...parseAiChat(v), entries };
+}
+
+export function parseAiChatEvent(v: unknown): AiChatEvent {
+  const o = record(v, 'AI chat');
+  const text = (x: unknown) => (typeof x === 'string' ? x : '');
+  return {
+    entry: isRecord(o.entry) ? parseAiChatEntry(o.entry) : null,
+    text: text(o.text),
+    note: text(o.note),
+    tool: text(o.tool),
+    confirm: parseAiConfirm(o.confirm),
+    done: o.done === true,
+    error: text(o.error),
   };
 }
 

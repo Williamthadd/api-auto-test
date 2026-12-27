@@ -3,7 +3,8 @@ import { Link } from 'react-router';
 import { fetchFlows, fetchMcpActivity } from '../../api/endpoints';
 import { qk } from '../../api/queryKeys';
 import type { McpActivity, McpChange, McpItem } from '../../api/types';
-import { Alert, ErrorAlert, Spinner } from '../../components/ui';
+import { Alert, Button, ErrorAlert, Spinner } from '../../components/ui';
+import { useWorkspaceUI } from '../../store/workspace-ui';
 import { methodClass } from '../requests/methods';
 import { useTree, useWorkspaceId } from '../workspace/hooks';
 
@@ -16,8 +17,14 @@ const outcomes: Record<string, string> = {
   deleted: 'Deleted',
 };
 
-/** What exactly one call read or changed. */
-export function ActivityDetail({ activity }: { activity: McpActivity }) {
+/** What exactly one call read or changed. `narrow` is for the AI chat beside the page. */
+export function ActivityDetail({
+  activity,
+  narrow = false,
+}: {
+  activity: Pick<McpActivity, 'id' | 'status'>;
+  narrow?: boolean;
+}) {
   const ws = useWorkspaceId();
   const q = useQuery({
     queryKey: qk.mcpActivity(ws, activity.id, activity.status),
@@ -57,7 +64,7 @@ export function ActivityDetail({ activity }: { activity: McpActivity }) {
         </Alert>
       ))}
       {items.map((item, i) => (
-        <Item key={i} item={item} />
+        <Item key={i} item={item} narrow={narrow} />
       ))}
       {shortened && (
         <p className="text-zinc-500">
@@ -71,7 +78,7 @@ export function ActivityDetail({ activity }: { activity: McpActivity }) {
   );
 }
 
-function Item({ item }: { item: McpItem }) {
+function Item({ item, narrow }: { item: McpItem; narrow: boolean }) {
   const ws = useWorkspaceId();
   const tree = useTree(ws);
   const flows = useQuery({
@@ -124,7 +131,9 @@ function Item({ item }: { item: McpItem }) {
           {item.reason}
         </p>
       )}
-      {item.changes.length > 0 && (
+      {narrow && item.outcome === 'updated' && exists && <UnsavedEdits item={item} />}
+      {narrow && item.changes.length > 0 && <StackedChanges item={item} />}
+      {!narrow && item.changes.length > 0 && (
         <div className="overflow-x-auto border-t border-zinc-200 dark:border-zinc-800">
           <table className="w-full text-xs">
             <thead className="text-left text-zinc-500">
@@ -162,6 +171,80 @@ function Item({ item }: { item: McpItem }) {
   );
 }
 
+/** The person has edits that are not saved in something the AI has just changed. */
+function UnsavedEdits({ item }: { item: McpItem }) {
+  const isFlow = item.type === 'flow';
+  const edited = useWorkspaceUI(
+    (s) => (isFlow ? s.flowDrafts[item.id] : s.drafts[item.id]) !== undefined,
+  );
+  const clear = useWorkspaceUI((s) => (isFlow ? s.clearFlowDraft : s.clearDraft));
+  if (!edited) return null;
+  const what = isFlow ? 'automation test' : 'request';
+  return (
+    <div className="border-t border-zinc-200 p-2 dark:border-zinc-800">
+      <Alert tone="warn">
+        <p>
+          You have unsaved edits in this {what}. The page still shows them, and saving them replaces
+          what the AI changed.
+        </p>
+        <Button
+          size="sm"
+          className="mt-2"
+          onClick={() => {
+            if (window.confirm(`Discard your unsaved edits in “${item.name}”?`)) clear(item.id);
+          }}
+        >
+          Discard my edits
+        </Button>
+      </Alert>
+    </div>
+  );
+}
+
+/** The values one below the other. Only changes are open: they are what has to be checked. */
+function StackedChanges({ item }: { item: McpItem }) {
+  const updated = item.outcome === 'updated';
+  return (
+    <details open={updated} className="border-t border-zinc-200 text-xs dark:border-zinc-800">
+      <summary className="cursor-pointer px-3 py-1.5 text-zinc-500">
+        {updated ? 'Before and after' : 'Values'}
+      </summary>
+      <dl className="flex flex-col gap-2 px-3 pb-2">
+        {item.changes.map((c) => (
+          <div key={c.field}>
+            <dt className="font-medium">{c.field}</dt>
+            {updated && !c.hidden ? (
+              <>
+                <dd className="mt-0.5 border-l-2 border-red-400 pl-2">
+                  <span className="sr-only">Before: </span>
+                  <Value text={c.before} />
+                </dd>
+                <dd className="mt-1 border-l-2 border-emerald-500 pl-2">
+                  <span className="sr-only">After: </span>
+                  <Value text={c.after} />
+                </dd>
+              </>
+            ) : (
+              <dd className="mt-0.5">
+                <Value text={c.after || c.before} />
+                {c.hidden && <HiddenChange />}
+              </dd>
+            )}
+          </div>
+        ))}
+      </dl>
+    </details>
+  );
+}
+
+function HiddenChange() {
+  return (
+    <p className="mt-1 text-zinc-500">
+      Changed in a part that is not shown: a password or token, or the end of a long text.
+    </p>
+  );
+}
+
 function Values({ change, single }: { change: McpChange; single: boolean }) {
   if (single) {
     return (
@@ -174,9 +257,7 @@ function Values({ change, single }: { change: McpChange; single: boolean }) {
     return (
       <td colSpan={2} className="px-3 py-1.5">
         <Value text={change.after} />
-        <p className="mt-1 text-zinc-500">
-          Changed in a part that is not shown: a password or token, or the end of a long text.
-        </p>
+        <HiddenChange />
       </td>
     );
   }

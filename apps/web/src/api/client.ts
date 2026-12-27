@@ -65,14 +65,10 @@ function isErrorEnvelope(v: unknown): v is ErrorEnvelope {
   );
 }
 
-/**
- * Calls the API and returns the parsed JSON body. Non-2xx responses and
- * network failures are thrown as ApiError. The caller is responsible for
- * validating the shape of the returned value.
- */
-export async function apiFetch(path: string, init?: RequestInit): Promise<unknown> {
+/** Calls the API and returns the response if it is a success, else throws an ApiError. */
+async function request(path: string, accept: string, init?: RequestInit): Promise<Response> {
   const headers = new Headers(init?.headers);
-  headers.set('Accept', 'application/json');
+  headers.set('Accept', accept);
 
   let res: Response;
   try {
@@ -81,10 +77,9 @@ export async function apiFetch(path: string, init?: RequestInit): Promise<unknow
     throw new ApiError('Cannot reach the API server.', 0, 'network_error', undefined, { cause });
   }
 
-  const requestId = res.headers.get('X-Request-ID') ?? undefined;
-  const body: unknown = await res.json().catch(() => undefined);
-
   if (!res.ok) {
+    const requestId = res.headers.get('X-Request-ID') ?? undefined;
+    const body: unknown = await res.json().catch(() => undefined);
     if (isErrorEnvelope(body)) {
       throw new ApiError(
         body.error.message,
@@ -102,5 +97,46 @@ export async function apiFetch(path: string, init?: RequestInit): Promise<unknow
       requestId,
     );
   }
-  return body;
+  return res;
+}
+
+/**
+ * Calls the API and returns the parsed JSON body. Non-2xx responses and
+ * network failures are thrown as ApiError. The caller is responsible for
+ * validating the shape of the returned value.
+ */
+export async function apiFetch(path: string, init?: RequestInit): Promise<unknown> {
+  const res = await request(path, 'application/json', init);
+  return res.json().catch(() => undefined);
+}
+
+/**
+ * Calls the API and passes on every line of an application/x-ndjson response as it
+ * arrives. It returns when the response has ended, and throws like apiFetch.
+ */
+export async function apiStream(
+  path: string,
+  init: RequestInit,
+  onLine: (line: unknown) => void,
+): Promise<void> {
+  const res = await request(path, 'application/x-ndjson', init);
+  const reader = res.body?.getReader();
+  if (!reader) return;
+  const decoder = new TextDecoder();
+  let rest = '';
+  for (;;) {
+    let chunk: ReadableStreamReadResult<Uint8Array>;
+    try {
+      chunk = await reader.read();
+    } catch (cause) {
+      throw new ApiError('The connection to the app broke off.', 0, 'network_error', undefined, {
+        cause,
+      });
+    }
+    rest += decoder.decode(chunk.value, { stream: !chunk.done });
+    const lines = rest.split('\n');
+    rest = lines.pop() ?? '';
+    for (const line of lines) if (line !== '') onLine(JSON.parse(line));
+    if (chunk.done) return;
+  }
 }

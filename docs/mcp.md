@@ -185,7 +185,8 @@ first, and updates by itself every 5 seconds: you can keep it open while the AI 
 - **Each workspace has its own list**, so choose the workspace at the top first. A call that did not name one of
   your workspaces was refused, and is listed in all of them.
 - **Changes from before this page existed** are listed too, but without the values and the name of the AI tool.
-- **Only the MCP server is recorded.** What an AI does another way, such as with `curl`, is not in the list.
+- **The AI chat of the app is in the same list**, as `Bichon chat` with the name of the model. It uses the same tools.
+- **Nothing else is recorded.** What an AI does another way, such as with `curl`, is not in the list.
 - The list cannot be edited or cleared in the app, and an AI has no tool to see or change it.
 - If the app cannot write an entry, it refuses the call: an AI cannot change anything through the server without
   a trace.

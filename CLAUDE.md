@@ -50,7 +50,7 @@ apps/api/            Go module github.com/williamthadd/api-auto-test/apps/api
   sqlc.yaml          sqlc config (schema = migrations/)
 apps/web/src/        api/ (fetch client, types mirroring the Go JSON, parse guards, typed endpoints, query keys)
                      components/ (ui primitives, Menu), lib/ (tree math, template tokenizer, formatting)
-                     features/ (shell, collections, requests, environments, auth-profiles, load, flows, file-body, runs, ai-activity, workspace)
+                     features/ (shell, collections, requests, environments, auth-profiles, load, flows, file-body, runs, ai-activity, ai-chat, workspace)
                      store/ (theme, workspace-ui), test/ (routeFetch/renderApp, FakeSocket, flowPage helpers)
 k6/engine/           fixed k6 engine scripts (phase 2)
 testbed/             Go module: local target server for integration tests (stdlib net/http)
@@ -139,7 +139,7 @@ MySQL 3307, Redis 6390. Vite proxies `/api` → API, so the browser sees one ori
   Every call is recorded by `server.record` (`activity.go`) before it runs. A new tool needs an entry in `toolActions`, takes its workspace
   from `callFrom(ctx).workspace()`, and calls `c.done(...)` as soon as its work is committed; a new request field needs one in `requestFields`.
   Automation tests are lists of steps for the AI; `flows.go` turns them into boxes and lines and back.
-- **AI chat** (`internal/aichat`; D124–D128): it has only the tools of the MCP server, through `mcpserver.Local`. A tool
+- **AI chat** (`internal/aichat`, `features/ai-chat`; D124–D130): it has only the tools of the MCP server, through `mcpserver.Local`. A tool
   that deletes must stop until the person has approved that call (`s.local.ask`); `TestLocalAsksBeforeEveryDelete` covers
   every tool with `domain.MCPDelete`. What a provider gets may only grow: never change or reorder stored entries, and give
   every call a result. Provider credentials leave `service.AICredential` only for `internal/ai`.
