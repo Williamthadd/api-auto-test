@@ -22,12 +22,14 @@ import {
   connectProblem,
   flowProblems,
   flowSpecOf,
+  uncheckedValues,
   isFlowDirty,
   nextPosition,
   removeItems,
   setMappings,
   stepNumbers,
   updateNode,
+  type FlowProblem,
   type Point,
 } from './flowGraph';
 import { FlowRunPanel } from './FlowRunPanel';
@@ -121,6 +123,7 @@ function FlowEditor({
   );
   const numbers = useMemo(() => stepNumbers(spec), [spec]);
   const problems = useMemo(() => flowProblems(spec), [spec]);
+  const unchecked = useMemo(() => uncheckedValues(spec), [spec]);
 
   const stepRef = (nodeId: string): StepRef | null => {
     const node = spec.nodes.find((n) => n.id === nodeId);
@@ -305,6 +308,28 @@ function FlowEditor({
     return line ? lineTitle(line.source, line.target) : field;
   };
 
+  const lineList = (entries: FlowProblem[]) => (
+    <ul className="mt-1 list-disc pl-5">
+      {entries.map((p, i) => {
+        const line = spec.edges.find((e) => e.id === p.edgeId);
+        return (
+          <li key={i}>
+            <button
+              type="button"
+              className="text-left underline underline-offset-2"
+              onClick={() => {
+                setSelection({ nodes: [], edges: [p.edgeId] });
+              }}
+            >
+              {line ? lineTitle(line.source, line.target) : 'Line'}
+            </button>
+            : {p.message}
+          </li>
+        );
+      })}
+    </ul>
+  );
+
   return (
     <div className="flex h-full min-h-0 flex-col">
       <header className="flex flex-wrap items-center gap-2 border-b border-zinc-200 px-4 py-2 dark:border-zinc-800">
@@ -395,25 +420,14 @@ function FlowEditor({
       {checked && problems.length > 0 && (
         <Alert tone="warn" className="mx-4 mt-2">
           <p>Complete these values first:</p>
-          <ul className="mt-1 list-disc pl-5">
-            {problems.map((p, i) => {
-              const line = spec.edges.find((e) => e.id === p.edgeId);
-              return (
-                <li key={i}>
-                  <button
-                    type="button"
-                    className="text-left underline underline-offset-2"
-                    onClick={() => {
-                      setSelection({ nodes: [], edges: [p.edgeId] });
-                    }}
-                  >
-                    {line ? lineTitle(line.source, line.target) : 'Line'}
-                  </button>
-                  : {p.message}
-                </li>
-              );
-            })}
-          </ul>
+          {lineList(problems)}
+        </Alert>
+      )}
+
+      {unchecked.length > 0 && (
+        <Alert tone="info" className="mx-4 mt-2">
+          <p>An AI chose these values without seeing a response. Check them on the first run:</p>
+          {lineList(unchecked)}
         </Alert>
       )}
 

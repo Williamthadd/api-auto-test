@@ -296,6 +296,15 @@ export function flowProblems(graph: FlowGraph): FlowProblem[] {
   );
 }
 
+/** Lines with values that an AI chose and nobody has checked. */
+export function uncheckedValues(graph: FlowGraph): FlowProblem[] {
+  return graph.edges.flatMap((e) =>
+    e.mappings
+      .filter((m) => m.unverified === true)
+      .map((m) => ({ edgeId: e.id, message: `${m.path} → ${m.name}` })),
+  );
+}
+
 /** Text on a line: the names it fills in. */
 export function edgeLabel(edge: FlowEdge): string {
   const names = edge.mappings.map((m) => m.name.trim()).filter((n) => n !== '');

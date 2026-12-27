@@ -69,6 +69,9 @@ type FlowMapping struct {
 	Path string `json:"path"`
 	To   string `json:"to"`
 	Name string `json:"name"`
+	// Unverified marks a value that an AI chose without having seen a response.
+	// It changes nothing about a run; the app asks the person to check it.
+	Unverified bool `json:"unverified,omitempty"`
 }
 
 // FlowEdge is a line: target runs after source, optionally receiving values from it.
@@ -197,10 +200,10 @@ func (f *FlowSpec) Validate() error {
 		}
 		for j, m := range e.Mappings {
 			mp := fmt.Sprintf("%s.mappings[%d]", p, j)
-			if !m.validate(&v, mp) {
+			if !m.Validate(&v, mp) {
 				continue
 			}
-			key := [3]string{e.Target, m.To, m.destinationKey()}
+			key := [3]string{e.Target, m.To, m.DestinationKey()}
 			v.Check(!set[key], mp+".name", fmt.Sprintf("%s %q of this box already receives a value", m.To, m.Name))
 			set[key] = true
 		}
@@ -216,9 +219,9 @@ func (f *FlowSpec) Validate() error {
 
 func validCoordinate(c float64) bool { return !math.IsNaN(c) && math.Abs(c) <= maxFlowCoordinate }
 
-// destinationKey identifies what a mapping sets, so "userId" and "$.userId", or
+// DestinationKey identifies what a mapping sets, so "userId" and "$.userId", or
 // "X-Id" and "x-id", count as the same destination.
-func (m FlowMapping) destinationKey() string {
+func (m FlowMapping) DestinationKey() string {
 	switch m.To {
 	case FlowToHeader:
 		return strings.ToLower(m.Name)
@@ -237,7 +240,23 @@ func (m FlowMapping) BodyPath() string {
 	return "$." + m.Name
 }
 
-func (m FlowMapping) validate(v *Validator, p string) bool {
+// CheckTarget refuses a body mapping that the request it goes to cannot take.
+func (m FlowMapping) CheckTarget(v *Validator, field string, req *RequestSpec) {
+	if m.To != FlowToBody {
+		return
+	}
+	switch {
+	case req.Protocol == ProtocolGraphQL, req.BodyType == BodyJSON:
+		v.Check(ValidJSONPath(m.BodyPath()), field,
+			fmt.Sprintf("%q is not a field of a JSON body; use a name such as userId or a JSONPath such as $.items[0].id", m.Name))
+	case req.BodyType == BodyFormURLEncoded, req.BodyType == BodyMultipart:
+	default:
+		v.Addf(field, "%q has no JSON or form body, so the body field %q cannot be set", req.Name, m.Name)
+	}
+}
+
+// Validate checks a mapping by itself; p is its field name.
+func (m FlowMapping) Validate(v *Validator, p string) bool {
 	ok := true
 	check := func(cond bool, field, msg string) {
 		if !v.Check(cond, p+"."+field, msg) {

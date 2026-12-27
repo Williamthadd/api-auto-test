@@ -99,9 +99,10 @@ Base path: `/api/v1`. Every resource lives under a workspace:
 `POST /api/mcp` (no `/v1`: the protocol has its own versions) speaks the
 [Model Context Protocol](https://modelcontextprotocol.io) over streamable HTTP, without sessions. It uses the
 same authentication, CORS and rate limit as the API. The tools: `list_requests`, `get_request`,
-`list_environments`, `list_auth_profiles`, `create_collection`, `create_requests`, `update_request` and
-`delete_requests`. Each takes an optional `workspaceId`, needed only if the user has several workspaces.
-None of them sends a request. See the README for what they do and D116–D118 for why.
+`list_environments`, `list_auth_profiles`, `create_collection`, `create_requests`, `update_request`,
+`delete_requests`, `list_automation_tests`, `get_automation_test`, `create_automation_test` and
+`update_automation_test` (a test is a list of steps there, D122). Each takes an optional `workspaceId`, needed only if the user has several workspaces.
+None of them sends a request or runs a test. See the README for what they do and D116–D118 for why.
 
 Every tool call is recorded (D119–D121) and can be read, not changed, over the API:
 
@@ -119,7 +120,8 @@ Every tool call is recorded (D119–D121) and can be read, not changed, over the
     "error": "…",                      // what the AI was told, if it was refused
     "warnings": ["…"],
     "items": [{
-      "type": "request", "id": 7, "name": "List", "method": "GET", "url": "{{baseUrl}}/orders",
+      "type": "request",               // request, collection, flow (an automation test)
+      "id": 7, "name": "List", "method": "GET", "url": "{{baseUrl}}/orders",
       "outcome": "updated",            // read, created, preview, skipped, updated, deleted
       "reason": "…",                   // why it was skipped
       // created: only after; deleted: only before. hidden: the part that differs is not shown
@@ -252,6 +254,9 @@ request. REST and GraphQL requests are supported.
   | `query` · `header` | the parameter or header to set; it replaces one with the same name |
   | `body` | a field of a JSON or form body, or a GraphQL variable: `userId`, `user.id` or `$.items[0].id` |
   | `variable` | usable as `{{name}}` in the target and every later step, including the URL path |
+
+  `"unverified": true` marks a value that an AI chose without having seen a response (D123). It changes nothing
+  about a run; the page of the test asks the person to check it.
 
   JSON types are kept when a value goes into a JSON body. Received values are inserted as they are:
   `{{templates}}` inside a response are not resolved.

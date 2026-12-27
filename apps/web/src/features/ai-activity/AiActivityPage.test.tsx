@@ -38,6 +38,7 @@ function setup(
       collections: [],
       requests: [{ id: 7, collectionId: 1, name: 'List', method: 'GET', protocol: 'rest' }],
     }),
+    'GET /workspaces/1/flows': () => ({ items: [{ id: 5, name: 'Checkout' }] }),
     ...Object.fromEntries(
       Object.entries(details).map(([id, detail]) => [
         `GET /workspaces/1/mcp-activities/${id}`,
@@ -49,6 +50,7 @@ function setup(
     <Routes>
       <Route path="/w/:workspaceId/ai-activity" element={<AiActivityPage />} />
       <Route path="/w/:workspaceId/r/:requestId" element={<p>request page</p>} />
+      <Route path="/w/:workspaceId/flows/:flowId" element={<p>automation test page</p>} />
     </Routes>,
     '/w/1/ai-activity',
   );
@@ -134,6 +136,21 @@ describe('AiActivityPage', () => {
 
     await userEvent.click(await within(item).findByRole('link', { name: 'Open request' }));
     expect(screen.getByText('request page')).toBeInTheDocument();
+  });
+
+  it('links to automation tests that still exist', async () => {
+    const item = (id: number, name: string) => ({ type: 'flow', id, name, outcome: 'created' });
+    setup(() => [activity(1, { tool: 'create_automation_test', summary: 'Created tests' })], {
+      1: { items: [item(5, 'Checkout'), item(6, 'Gone')] },
+    });
+    await userEvent.click(await row(/Created tests/));
+    const made = await screen.findByRole('region', { name: 'Checkout' });
+    expect(made).toHaveTextContent('Automation test Checkout');
+    const link = await within(made).findByRole('link', { name: 'Open automation test' });
+    const gone = screen.getByRole('region', { name: 'Gone' });
+    expect(within(gone).queryByRole('link')).not.toBeInTheDocument();
+    await userEvent.click(link);
+    expect(screen.getByText('automation test page')).toBeInTheDocument();
   });
 
   it('shows what was deleted and why a call was refused', async () => {

@@ -772,3 +772,14 @@ output. Whether a field changed is decided by the stored values, so a replaced p
 part that is not shown". Arguments that fail the schema check are not kept at all: they can hold a credential in any
 place. Values are cut at 4,000 characters and left out beyond 200 KB per call. There is no retention job yet, as for
 the other logs. The page asks for news every 5 seconds; a push channel is not worth it for one page.
+
+**D122. An AI writes an automation test as a list of steps.** The canvas stores boxes, lines and positions, which an
+AI gets wrong and has no use for. The MCP tools take steps in the order they run, each with its inputs, and
+`mcpserver/flows.go` makes the drawing: lines for the inputs, lines between neighbors where the order needs them,
+and boxes in the same grid as the app. Boxes and lines of a person keep their place, settings and ids. Errors name
+steps, not boxes. There is no tool to delete a test: the app has it, and nobody asked for it.
+
+**D123. Values nobody has seen are marked.** An AI cannot send a request, so a path such as `$.data.token` is often a
+guess, and a wrong one only shows as a failed step. The AI has to say for each value whether the person showed it a
+response with it (`seen`); otherwise the mapping is stored with `unverified: true`. That changes nothing in a run.
+The page of the test lists these values until the person confirms them or chooses another path.

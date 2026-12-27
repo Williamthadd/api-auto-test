@@ -107,8 +107,8 @@ func TestMCPCannotSend(t *testing.T) {
 	for m := range reflect.TypeFor[mcpserver.Backend]().Methods() {
 		methods = append(methods, m.Name)
 	}
-	if want := []string{"AddRequests", "EditRequest", "EnsureCollection", "FinishMCPActivity", "GetRequest", "ListAuthProfiles", "ListEnvironments",
-		"ListRequests", "ListWorkspaces", "RemoveRequests", "ResolveActor", "StartMCPActivity", "Tree"}; !slices.Equal(methods, want) {
+	if want := []string{"AddFlow", "AddRequests", "EditFlow", "EditRequest", "EnsureCollection", "FinishMCPActivity", "GetFlow", "GetRequest",
+		"ListAuthProfiles", "ListEnvironments", "ListFlows", "ListRequests", "ListWorkspaces", "RemoveRequests", "ResolveActor", "StartMCPActivity", "Tree"}; !slices.Equal(methods, want) {
 		t.Errorf("backend methods = %v, want %v", methods, want)
 	}
 
@@ -121,14 +121,14 @@ func TestMCPCannotSend(t *testing.T) {
 		}
 		names = append(names, tool.Name)
 		reads := strings.HasPrefix(tool.Name, "list_") || strings.HasPrefix(tool.Name, "get_")
-		changes := tool.Name == "update_request" || tool.Name == "delete_requests"
+		changes := strings.HasPrefix(tool.Name, "update_") || strings.HasPrefix(tool.Name, "delete_")
 		if a := tool.Annotations; a.ReadOnlyHint != reads || *a.DestructiveHint != changes || *a.OpenWorldHint {
 			t.Errorf("%s: annotations %+v", tool.Name, a)
 		}
 	}
 	slices.Sort(names)
-	if want := []string{"create_collection", "create_requests", "delete_requests", "get_request", "list_auth_profiles",
-		"list_environments", "list_requests", "update_request"}; !slices.Equal(names, want) {
+	if want := []string{"create_automation_test", "create_collection", "create_requests", "delete_requests", "get_automation_test", "get_request",
+		"list_auth_profiles", "list_automation_tests", "list_environments", "list_requests", "update_automation_test", "update_request"}; !slices.Equal(names, want) {
 		t.Errorf("tools = %v, want %v", names, want)
 	}
 	if !strings.Contains(c.session.InitializeResult().Instructions, "cannot send requests") {
@@ -371,6 +371,24 @@ func TestMCPShowsNoCredentials(t *testing.T) {
 	}
 	if !strings.Contains(c.seen.String(), "[[hidden]]") {
 		t.Fatal("nothing was hidden: the test does not test anything")
+	}
+
+	// Automation tests show their requests, and texts of their own.
+	flow := create[domain.Flow](api, "alice", base+"/flows", map[string]any{"name": "token=" + canary(),
+		"nodes": []map[string]any{{"id": "a", "requestId": jsonReq.ID}, {"id": "b", "requestId": formReq.ID, "x": 320}},
+		"edges": []map[string]any{{"id": "e", "source": "a", "target": "b", "mappings": []map[string]any{
+			{"from": "header", "path": "X-A", "to": "query", "name": "password=" + canary()}, {"from": "cookie", "path": "password:" + canary(), "to": "variable", "name": "v"}}}}})
+	mcpOK[any](c, "list_automation_tests", `{}`)
+	mcpOK[any](c, "get_automation_test", fmt.Sprintf(`{"id":%d}`, flow.ID))
+	mcpOK[any](c, "create_automation_test", fmt.Sprintf(`{"name":"T","steps":[{"id":"a","requestId":%d},{"id":"b","requestId":%d}]}`, jsonReq.ID, rawReq.ID))
+	mcpOK[any](c, "update_automation_test", fmt.Sprintf(`{"id":%d,"steps":[{"id":"a","requestId":%d},{"id":"b","requestId":%d,"retries":1}]}`, flow.ID, jsonReq.ID, formReq.ID))
+	mcpOK[any](c, "update_automation_test", fmt.Sprintf(`{"id":%d,"name":"Plain"}`, flow.ID))
+	if seen := c.seen.String(); strings.Contains(seen, "CANARY") {
+		at := strings.Index(seen, "CANARY")
+		t.Fatalf("an automation test showed a credential: …%s…", seen[max(0, at-200):min(len(seen), at+40)])
+	}
+	for _, f := range get[listResponse[domain.Flow]](api, "alice", base+"/flows").Items {
+		api.do("alice", http.MethodDelete, fmt.Sprintf("%s/flows/%d", base, f.ID), nil).expect(http.StatusNoContent)
 	}
 
 	// A change that does not touch the credentials keeps them.

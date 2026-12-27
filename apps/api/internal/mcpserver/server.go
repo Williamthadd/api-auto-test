@@ -29,7 +29,7 @@ import (
 )
 
 // Backend is what the server may do. Never add a method that sends a request,
-// starts a run or decrypts a secret; TestBackendCannotSend checks the list.
+// starts a run or decrypts a secret; TestMCPCannotSend checks the list.
 type Backend interface {
 	ListWorkspaces(ctx context.Context, user domain.User) ([]domain.Workspace, error)
 	ResolveActor(ctx context.Context, user domain.User, workspaceID uint64, ip string) (domain.Actor, error)
@@ -42,6 +42,10 @@ type Backend interface {
 	AddRequests(ctx context.Context, a domain.Actor, collectionID uint64, items []service.NewRequest, preview bool) ([]service.AddedRequest, error)
 	EditRequest(ctx context.Context, a domain.Actor, id uint64, variantOf *uint64, edit func(*domain.RequestSpec) error) (before, after domain.Request, err error)
 	RemoveRequests(ctx context.Context, a domain.Actor, items []service.RequestToRemove) ([]domain.Request, error)
+	ListFlows(ctx context.Context, a domain.Actor) ([]domain.Flow, error)
+	GetFlow(ctx context.Context, a domain.Actor, id uint64) (domain.Flow, error)
+	AddFlow(ctx context.Context, a domain.Actor, f domain.FlowSpec) (domain.Flow, error)
+	EditFlow(ctx context.Context, a domain.Actor, id uint64, edit func(*domain.FlowSpec) error) (before, after domain.Flow, err error)
 	StartMCPActivity(ctx context.Context, a domain.Actor, tool string, action domain.MCPAction, summary, client string) (uint64, error)
 	FinishMCPActivity(ctx context.Context, a domain.Actor, id uint64, o service.MCPActivityOutcome) error
 }
@@ -60,13 +64,14 @@ func WithCaller(ctx context.Context, c Caller) context.Context {
 	return context.WithValue(ctx, callerKey{}, c)
 }
 
-const instructions = `Bichon Test stores API requests in collections (folders). Use these tools to add, change and delete saved requests. Every change is saved at once.
+const instructions = `Bichon Test stores API requests in collections (folders), and automation tests that send saved requests one after the other. Use these tools to add, change and delete saved requests, and to create and change automation tests. Every change is saved at once.
 
-- These tools cannot send requests, on purpose: saved requests may point at production systems. Do not send them another way either, such as calling this app's HTTP API or the saved URL with curl. The person sends them in the app.
+- These tools cannot send requests or run tests, on purpose: saved requests may point at production systems. Do not send them another way either, such as calling this app's HTTP API or the saved URL with curl. The person sends them in the app.
 - Call list_requests first. A request that already exists is never added again: change it with update_request.
 - Write hosts and values that change as variables, {{baseUrl}}/orders/{{orderId}}. list_environments shows which exist. The person creates missing ones in the app.
 - Never write a password, token or key into a request. Use an auth profile (list_auth_profiles) or a variable such as {{token}}.
 - [[hidden]] stands for a credential that is stored but not shown. It stays as it is when you leave the field out of an update.
+- An automation test is a list of steps; each one sends a saved request, so create missing requests first. What a step checks is saved in its request (checks). A step takes values from earlier responses with inputs. You cannot see responses: ask the person for an example, or tell them which paths you guessed.
 - Before deleting, make sure that the person asked for exactly these requests to be deleted.
 - The app keeps a log of every call for the person.`
 
@@ -122,6 +127,14 @@ func newServer(s *server, schemas *mcp.SchemaCache) *mcp.Server {
 		Description: "Changes a saved request. Only the fields you give are changed; a list you give replaces the whole list."}, s.updateRequest)
 	tool(m, s, &mcp.Tool{Name: "delete_requests", Annotations: overwrite("Delete requests"),
 		Description: "Deletes saved requests for good, all or none. Give the id and the name of each. Requests used by an automation test are not deleted."}, s.deleteRequests)
+	tool(m, s, &mcp.Tool{Name: "list_automation_tests", Annotations: read("List automation tests"),
+		Description: "Lists the automation tests: id, name and number of steps."}, s.listTests)
+	tool(m, s, &mcp.Tool{Name: "get_automation_test", Annotations: read("Show an automation test"),
+		Description: "Shows the steps of one automation test in the order they run, with the values they take from earlier responses."}, s.getTest)
+	tool(m, s, &mcp.Tool{Name: "create_automation_test", Annotations: add("Create an automation test"),
+		Description: "Saves a new automation test: saved requests that are sent one after the other, when the person runs the test in the app. Its name must be new."}, s.createTest)
+	tool(m, s, &mcp.Tool{Name: "update_automation_test", Annotations: overwrite("Change an automation test"),
+		Description: "Changes the name or the steps of an automation test. Read it first: the steps you give replace the whole list."}, s.updateTest)
 	return m
 }
 
@@ -250,6 +263,19 @@ func fullURL(r domain.Request) string {
 		out += sep + p.Key + "=" + hideValue(p.Key, p.Value)
 	}
 	return out
+}
+
+// origin is the part of a URL that decides who receives the request.
+func origin(url string) string {
+	url = hideURL(url)
+	start := 0
+	if i := strings.Index(url, "://"); i >= 0 {
+		start = i + 3
+	}
+	if end := strings.IndexAny(url[start:], "/?#"); end >= 0 {
+		return url[:start+end]
+	}
+	return url
 }
 
 func (s *server) listRequests(ctx context.Context, in listRequestsInput) (any, error) {
@@ -581,10 +607,16 @@ func (s *server) updateRequest(ctx context.Context, in updateRequestInput) (any,
 	} else {
 		c.done([]domain.MCPItem{it}, "Changed the request %s: %s", quoteName(before.Name), fieldNames(it.Changes))
 	}
+	var warnings []string
+	if was, is := origin(before.URL), origin(r.URL); was != is {
+		w := fmt.Sprintf("%q now goes to %s instead of %s. If it uses a login, that is sent there too.", hideText(r.Name), is, was)
+		c.detail.Warnings = append(c.detail.Warnings, w)
+		warnings = append(warnings, w)
+	}
 	return struct {
 		Saved    requestView `json:"saved"`
 		Warnings []string    `json:"warnings,omitempty"`
-	}{view(r), s.warnings(ctx, c, []domain.Request{r})}, nil
+	}{view(r), append(warnings, s.warnings(ctx, c, []domain.Request{r})...)}, nil
 }
 
 type deleteRequestsInput struct {

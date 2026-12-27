@@ -466,6 +466,8 @@ export interface FlowMapping {
   path: string;
   to: FlowTo;
   name: string;
+  /** An AI chose the path without having seen a response, and nobody has checked it. */
+  unverified?: boolean;
 }
 
 /** A line: target runs after source. */

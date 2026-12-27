@@ -13,8 +13,9 @@ import (
 )
 
 // The methods in this file serve the MCP server (internal/mcpserver): an AI adds
-// and changes requests without a person looking at each one. They therefore keep
-// duplicates out, refuse to break automation tests, and leave an audit entry.
+// and changes requests and automation tests without a person looking at each
+// one. They therefore keep duplicates out, refuse to break automation tests, and
+// leave an audit entry.
 // Each one locks the workspace first, so parallel calls cannot add the same
 // request twice.
 
@@ -368,4 +369,101 @@ func (s *Service) RemoveRequests(ctx context.Context, a domain.Actor, items []Re
 		return nil, err
 	}
 	return out, nil
+}
+
+// AddFlow stores a new automation test (editor).
+func (s *Service) AddFlow(ctx context.Context, a domain.Actor, spec domain.FlowSpec) (domain.Flow, error) {
+	if err := a.Require(domain.RoleEditor); err != nil {
+		return domain.Flow{}, err
+	}
+	var out domain.Flow
+	err := s.store.Tx(ctx, func(q *repository.Queries) error {
+		if _, err := q.LockWorkspace(ctx, a.WorkspaceID); err != nil {
+			return lookup(err, "workspace")
+		}
+		def, err := checkedFlow(ctx, q, a, &spec, nil)
+		if err != nil {
+			return err
+		}
+		res, err := q.CreateFlow(ctx, repository.CreateFlowParams{WorkspaceID: a.WorkspaceID, Name: spec.Name, Definition: def})
+		if err != nil {
+			return uniqueName(err, "automation test", spec.Name)
+		}
+		id, err := repository.LastInsertID(res)
+		if err != nil {
+			return err
+		}
+		if err := s.audit(ctx, q, a, domain.AuditMCPFlowCreate, "flow", id, map[string]any{"name": spec.Name}); err != nil {
+			return err
+		}
+		out, err = loadFlow(ctx, q, a, id)
+		return err
+	})
+	if err != nil {
+		return domain.Flow{}, err
+	}
+	return out, nil
+}
+
+// EditFlow changes an automation test with edit, which gets the stored
+// definition (editor). It returns the test as it was and as it is now.
+func (s *Service) EditFlow(ctx context.Context, a domain.Actor, id uint64, edit func(*domain.FlowSpec) error) (before, after domain.Flow, err error) {
+	if err := a.Require(domain.RoleEditor); err != nil {
+		return before, after, err
+	}
+	err = s.store.Tx(ctx, func(q *repository.Queries) error {
+		if _, err := q.LockWorkspace(ctx, a.WorkspaceID); err != nil {
+			return lookup(err, "workspace")
+		}
+		stored, err := loadFlow(ctx, q, a, id)
+		if err != nil {
+			return err
+		}
+		spec, err := loadFlow(ctx, q, a, id) // a copy: edit must not reach the lists of the stored one
+		if err != nil {
+			return err
+		}
+		if err := edit(&spec.FlowSpec); err != nil {
+			return err
+		}
+		def, err := checkedFlow(ctx, q, a, &spec.FlowSpec, stored.Nodes)
+		if err != nil {
+			return err
+		}
+		n, err := q.UpdateFlow(ctx, repository.UpdateFlowParams{Name: spec.Name, Definition: def, ID: id, WorkspaceID: a.WorkspaceID})
+		if err != nil {
+			return uniqueName(err, "automation test", spec.Name)
+		}
+		if err := affected(n, nil, "automation test"); err != nil {
+			return err
+		}
+		if err := s.audit(ctx, q, a, domain.AuditMCPFlowUpdate, "flow", id, map[string]any{"name": spec.Name}); err != nil {
+			return err
+		}
+		before = stored
+		after, err = loadFlow(ctx, q, a, id)
+		return err
+	})
+	if err != nil {
+		return domain.Flow{}, domain.Flow{}, err
+	}
+	return before, after, nil
+}
+
+func loadFlow(ctx context.Context, q *repository.Queries, a domain.Actor, id uint64) (domain.Flow, error) {
+	row, err := q.GetFlow(ctx, repository.GetFlowParams{ID: id, WorkspaceID: a.WorkspaceID})
+	if err != nil {
+		return domain.Flow{}, lookup(err, "automation test")
+	}
+	return toFlow(row)
+}
+
+// checkedFlow checks a test and returns what is stored of it. The workspace must
+// be locked, so that RemoveRequests cannot delete one of its requests meanwhile.
+func checkedFlow(ctx context.Context, q *repository.Queries, a domain.Actor, spec *domain.FlowSpec, known []domain.FlowNode) (json.RawMessage, error) {
+	def, err := encodeFlow(spec)
+	if err != nil {
+		return nil, err
+	}
+	return def, checkFlowRequests(ctx, q, a, spec.Nodes, known)
 }

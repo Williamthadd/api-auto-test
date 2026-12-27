@@ -93,7 +93,7 @@ func (s *Service) GetFlow(ctx context.Context, a domain.Actor, id uint64) (domai
 // checkFlowRequests makes sure every box points at a request of the workspace.
 // Boxes in known were already part of the stored flow: their request may have
 // been deleted since, which must not stop the user from saving other changes.
-func (s *Service) checkFlowRequests(ctx context.Context, a domain.Actor, nodes, known []domain.FlowNode) error {
+func checkFlowRequests(ctx context.Context, q *repository.Queries, a domain.Actor, nodes, known []domain.FlowNode) error {
 	ok := map[uint64]bool{}
 	for _, n := range known {
 		ok[n.RequestID] = true
@@ -107,7 +107,7 @@ func (s *Service) checkFlowRequests(ctx context.Context, a domain.Actor, nodes, 
 	if len(ids) == 0 {
 		return nil
 	}
-	found, err := s.store.ListRequestIDsIn(ctx, repository.ListRequestIDsInParams{WorkspaceID: a.WorkspaceID, Ids: ids})
+	found, err := q.ListRequestIDsIn(ctx, repository.ListRequestIDsInParams{WorkspaceID: a.WorkspaceID, Ids: ids})
 	if err != nil {
 		return fmt.Errorf("check flow requests: %w", err)
 	}
@@ -142,7 +142,7 @@ func (s *Service) CreateFlow(ctx context.Context, a domain.Actor, f domain.FlowS
 	if err != nil {
 		return domain.Flow{}, err
 	}
-	if err := s.checkFlowRequests(ctx, a, f.Nodes, nil); err != nil {
+	if err := checkFlowRequests(ctx, s.store.Queries, a, f.Nodes, nil); err != nil {
 		return domain.Flow{}, err
 	}
 	res, err := s.store.CreateFlow(ctx, repository.CreateFlowParams{WorkspaceID: a.WorkspaceID, Name: f.Name, Definition: def})
@@ -169,7 +169,7 @@ func (s *Service) UpdateFlow(ctx context.Context, a domain.Actor, id uint64, f d
 	if err != nil {
 		return domain.Flow{}, err
 	}
-	if err := s.checkFlowRequests(ctx, a, f.Nodes, before.Nodes); err != nil {
+	if err := checkFlowRequests(ctx, s.store.Queries, a, f.Nodes, before.Nodes); err != nil {
 		return domain.Flow{}, err
 	}
 	n, err := s.store.UpdateFlow(ctx, repository.UpdateFlowParams{Name: f.Name, Definition: def, ID: id, WorkspaceID: a.WorkspaceID})
@@ -206,18 +206,6 @@ func flowStepError(node int, name string, err error) error {
 		return v.Err()
 	}
 	return err
-}
-
-// checkBodyTarget refuses a body mapping that the target request cannot take.
-func checkBodyTarget(v *domain.Validator, field, name string, req domain.RequestSpec, m domain.FlowMapping) {
-	switch {
-	case req.Protocol == domain.ProtocolGraphQL, req.BodyType == domain.BodyJSON:
-		v.Check(domain.ValidJSONPath(m.BodyPath()), field,
-			fmt.Sprintf("%q is not a field of a JSON body; use a name such as userId or a JSONPath such as $.items[0].id", m.Name))
-	case req.BodyType == domain.BodyFormURLEncoded, req.BodyType == domain.BodyMultipart:
-	default:
-		v.Addf(field, "%q has no JSON or form body, so the body field %q cannot be set", name, m.Name)
-	}
 }
 
 // buildFlowSnapshot loads and checks every request of a flow and puts the
@@ -283,9 +271,7 @@ func (s *Service) buildFlowSnapshot(ctx context.Context, a domain.Actor, f domai
 			continue
 		}
 		for j, m := range e.Mappings {
-			if m.To == domain.FlowToBody {
-				checkBodyTarget(&v, fmt.Sprintf("edges[%d].mappings[%d]", i, j), step.Request.Name, step.Request, m)
-			}
+			m.CheckTarget(&v, fmt.Sprintf("edges[%d].mappings[%d]", i, j), &step.Request)
 			step.Inputs = append(step.Inputs, domain.FlowRunInput{FromStep: source, FlowMapping: m})
 		}
 	}

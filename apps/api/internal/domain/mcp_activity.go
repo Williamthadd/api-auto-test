@@ -53,7 +53,7 @@ type MCPActivityDetail struct {
 	Shortened bool `json:"shortened,omitempty"`
 }
 
-// MCPItemOutcome is what a call did with one request or collection.
+// MCPItemOutcome is what a call did with one item.
 type MCPItemOutcome string
 
 // Outcomes for one item of a call.
@@ -66,9 +66,10 @@ const (
 	MCPItemDeleted    MCPItemOutcome = "deleted"
 )
 
-// MCPItem is one request or collection of a call, as it was at that time.
+// MCPItem is one request, collection or automation test of a call, as it was at
+// that time.
 type MCPItem struct {
-	Type    string         `json:"type"`         // "request" or "collection"
+	Type    string         `json:"type"`         // "request", "collection" or "flow"
 	ID      uint64         `json:"id,omitempty"` // of the existing one, if it was skipped
 	Name    string         `json:"name"`
 	Method  string         `json:"method,omitempty"`

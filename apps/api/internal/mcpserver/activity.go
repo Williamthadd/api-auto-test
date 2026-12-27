@@ -36,6 +36,11 @@ var toolActions = map[string]struct {
 	"create_requests":    {domain.MCPCreate, "add requests"},
 	"update_request":     {domain.MCPUpdate, "change a request"},
 	"delete_requests":    {domain.MCPDelete, "delete requests"},
+
+	"list_automation_tests":  {domain.MCPRead, "list the automation tests"},
+	"get_automation_test":    {domain.MCPRead, "read an automation test"},
+	"create_automation_test": {domain.MCPCreate, "create an automation test"},
+	"update_automation_test": {domain.MCPUpdate, "change an automation test"},
 }
 
 var toolName = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,64}$`)

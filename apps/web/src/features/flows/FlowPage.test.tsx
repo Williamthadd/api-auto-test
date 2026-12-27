@@ -221,6 +221,31 @@ describe('FlowPage values', () => {
     expect(must(draft().edges[0]).mappings[0]).toMatchObject({ from: 'status', path: '' });
   });
 
+  it('asks to check a value that an AI chose without seeing a response', async () => {
+    const guess = { from: 'body', to: 'query', unverified: true } as const;
+    const mappings = [
+      { ...guess, path: '$.id', name: 'id' },
+      { ...guess, path: '$.token', name: 'token' },
+    ];
+    open({ edges: [{ id: 'ab', source: 'a', target: 'b', mappings }] });
+    const notice = (await screen.findByText(/An AI chose these values/)).parentElement;
+    expect(must(notice)).toHaveTextContent('$.id → id');
+    await userEvent.click(
+      must(
+        within(must(notice)).getAllByRole('button', { name: '1. List cases → 2. Case detail' })[0],
+      ),
+    );
+    // Another name says nothing about the path; the person's word or a path of theirs does.
+    await userEvent.type(await screen.findByLabelText('Value 1: name to set'), 's');
+    expect(must(draft().edges[0]).mappings[0]).toMatchObject({ name: 'ids', unverified: true });
+    await userEvent.click(must(screen.getAllByRole('button', { name: 'It is right' })[0]));
+    await userEvent.type(screen.getByLabelText('Value 2: path in the response'), 's');
+    expect(must(draft().edges[0]).mappings[0]?.unverified).toBe(false);
+    expect(must(draft().edges[0]).mappings[1]).not.toHaveProperty('unverified');
+    expect(screen.queryByText(/An AI chose these values/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Not checked yet/)).not.toBeInTheDocument();
+  });
+
   it('does not save an incomplete value, and says which line it is on', async () => {
     const calls = open();
     await openLine();

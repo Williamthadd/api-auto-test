@@ -1,9 +1,9 @@
 # Manage requests with an AI (MCP)
 
 Bichon Test has an MCP server. With it, an AI such as Claude Code can add, change and delete your saved
-requests while you work in a **different project**. You don't need to open this project's folder.
+requests, and create automation tests, while you work in a **different project**. You don't need to open this project's folder.
 
-The AI can only edit what is saved. It **cannot send requests** through this server.
+The AI can only edit what is saved. It **cannot send requests or run tests** through this server.
 
 - [1. Start Bichon Test](#1-start-bichon-test)
 - [2. Connect your AI](#2-connect-your-ai): let the AI do it with a prompt, or do it yourself
@@ -144,6 +144,18 @@ Add a second request for the same address:
 In Bichon Test, add a variant of "List orders" with status=cancelled. Keep the existing one.
 ```
 
+Create an automation test:
+
+```text
+In Bichon Test, create the automation test "Order flow": log in, create an order, then show that order.
+Use the saved requests, and add missing ones first. The login answers {"data": {"token": "..."}} and
+creating an order answers {"id": 12}.
+```
+
+The AI does not see responses, so give it an example like above if you can. Paths it had to guess are marked
+**Not checked yet** in the test: run the test once yourself, then check them. What each step checks (status,
+values) is part of its request.
+
 Tell the AI about it permanently, in the `CLAUDE.md` of your other project:
 
 ```text
@@ -159,7 +171,7 @@ first, and updates by itself every 5 seconds: you can keep it open while the AI 
 | Result | Meaning |
 | --- | --- |
 | Read | The AI looked at something |
-| Added, Changed, Deleted | The AI changed your saved requests or collections |
+| Added, Changed, Deleted | The AI changed your saved requests, collections or automation tests |
 | No change | A preview, or everything existed already |
 | Refused | The AI tried something that is not allowed or not possible; nothing was changed |
 | Failed | The app had an internal error; its log has the details |
@@ -190,11 +202,18 @@ first, and updates by itself every 5 seconds: you can keep it open while the AI 
 | `create_requests` | Adds up to 100 requests, or previews them |
 | `update_request` | Changes the given fields of a request and keeps the others |
 | `delete_requests` | Deletes requests by id and exact name; this cannot be undone |
+| `list_automation_tests` | Lists the automation tests |
+| `get_automation_test` | Shows the steps of a test and the values passed between them |
+| `create_automation_test` | Saves a new test from saved requests |
+| `update_automation_test` | Changes the name or the steps of a test and keeps the place of the boxes |
 
-- **It cannot** send requests, run tests, delete collections, or change environments, auth profiles or scripts.
+- **It cannot** send requests, run tests, delete collections or automation tests, or change environments, auth
+  profiles or scripts.
 - **No duplicates.** A request with the same method and address as an existing one is not added again, in any
   collection. A variant with other parameters, body or auth is added only if you ask for one.
 - **Automation tests are protected.** A request that is used in one cannot be deleted by the AI.
+- **A new host is pointed out.** When the AI changes the host of a request, the entry in **AI activity** says so:
+  a login of the request is sent to the new host as soon as you send the request.
 - **Changes are saved at once.** If you have unsaved changes in the same request, saving yours replaces the
   AI's.
 

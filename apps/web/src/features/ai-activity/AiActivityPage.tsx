@@ -83,6 +83,8 @@ export function AiActivityPage() {
     if (progress === '') return;
     void qc.invalidateQueries({ queryKey: qk.tree(ws) });
     void qc.invalidateQueries({ queryKey: qk.anyRequest(ws) });
+    void qc.invalidateQueries({ queryKey: qk.flows(ws) });
+    void qc.invalidateQueries({ queryKey: qk.anyFlow(ws) });
   }, [progress, qc, ws]);
 
   const toggle = (id: number) => {

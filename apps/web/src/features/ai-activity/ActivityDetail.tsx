@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router';
-import { fetchMcpActivity } from '../../api/endpoints';
+import { fetchFlows, fetchMcpActivity } from '../../api/endpoints';
 import { qk } from '../../api/queryKeys';
 import type { McpActivity, McpChange, McpItem } from '../../api/types';
 import { Alert, ErrorAlert, Spinner } from '../../components/ui';
@@ -74,8 +74,14 @@ export function ActivityDetail({ activity }: { activity: McpActivity }) {
 function Item({ item }: { item: McpItem }) {
   const ws = useWorkspaceId();
   const tree = useTree(ws);
-  const exists =
-    item.type === 'request' && (tree.data?.requests.some((r) => r.id === item.id) ?? false);
+  const flows = useQuery({
+    queryKey: qk.flows(ws),
+    queryFn: () => fetchFlows(ws),
+    enabled: item.type === 'flow',
+  });
+  const isFlow = item.type === 'flow';
+  const list = isFlow ? flows.data : item.type === 'request' ? tree.data?.requests : undefined;
+  const exists = list?.some((x) => x.id === item.id) ?? false;
   const single = item.outcome !== 'updated';
 
   return (
@@ -91,7 +97,9 @@ function Item({ item }: { item: McpItem }) {
           </span>
         )}
         <span className="font-medium">
-          {item.type === 'collection' ? `Collection ${item.name}` : item.name}
+          {item.type === 'collection' && 'Collection '}
+          {isFlow && 'Automation test '}
+          {item.name}
         </span>
         {item.url !== '' && (
           <code className="min-w-0 font-mono text-xs break-all text-zinc-600 dark:text-zinc-400">
@@ -100,10 +108,14 @@ function Item({ item }: { item: McpItem }) {
         )}
         {exists && (
           <Link
-            to={`/w/${String(ws)}/r/${String(item.id)}`}
+            to={`/w/${String(ws)}/${isFlow ? 'flows' : 'r'}/${String(item.id)}`}
             className="ml-auto text-xs text-indigo-600 underline-offset-2 hover:underline dark:text-indigo-400"
           >
-            {item.outcome === 'skipped' ? 'Open the existing request' : 'Open request'}
+            {isFlow
+              ? 'Open automation test'
+              : item.outcome === 'skipped'
+                ? 'Open the existing request'
+                : 'Open request'}
           </Link>
         )}
       </header>

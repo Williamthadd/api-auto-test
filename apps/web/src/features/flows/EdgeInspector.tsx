@@ -76,7 +76,15 @@ export function EdgeInspector({
   const pickingFrom = picking === null ? undefined : edge.mappings[picking]?.from;
 
   const change = (i: number, patch: Partial<FlowMapping>) => {
-    onChange(edge.mappings.map((m, j) => (j === i ? { ...m, ...patch } : m)));
+    onChange(
+      edge.mappings.map((m, j) => {
+        if (j !== i) return m;
+        const next = { ...m, ...patch };
+        // Only the AI's own path has to be checked, not one the person chose.
+        if (next.path !== m.path || next.from !== m.from) delete next.unverified;
+        return next;
+      }),
+    );
   };
 
   return (
@@ -282,6 +290,24 @@ function MappingRow({
       {noBody && (
         <Alert tone="warn">
           This request has no JSON or form body, so a body field cannot be set.
+        </Alert>
+      )}
+      {m.unverified === true && (
+        <Alert tone="warn" className="flex flex-col items-start gap-2">
+          <p>
+            Not checked yet: an AI chose this path without seeing a response. Run the test once,
+            then compare it with the response or choose the value yourself.
+          </p>
+          {!readOnly && (
+            <Button
+              size="sm"
+              onClick={() => {
+                onChange({ unverified: false });
+              }}
+            >
+              It is right
+            </Button>
+          )}
         </Alert>
       )}
       {problem !== null && (

@@ -193,7 +193,7 @@ The full API is in [docs/api.md](docs/api.md).
 ## Let an AI in another project manage requests (MCP)
 
 Bichon Test has an MCP server, so that Claude Code (or another AI tool that supports MCP) can add, change
-and delete saved requests while you work in a different project. This app only has to be running.
+and delete saved requests, and create automation tests, while you work in a different project. This app only has to be running.
 **Step-by-step guide with prompts to copy: [docs/mcp.md](docs/mcp.md).**
 
 Register it once, for all your projects:
@@ -219,6 +219,7 @@ the app when you return to its window.
 | Create collections; add up to 100 requests per call | Delete collections; change environments or auth profiles |
 | Change requests, field by field | See or change scripts |
 | Delete requests, by id and name | Delete a request that an automation test uses |
+| Create and change automation tests | Run or delete them |
 
 - **No duplicates.** A request is not added if the workspace already has one with the same method and address.
   `/orders/{{id}}`, `/orders/:id` and `/orders/42` count as the same address, and `{{baseUrl}}` is compared

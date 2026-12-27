@@ -131,11 +131,12 @@ MySQL 3307, Redis 6390. Vite proxies `/api` → API, so the browser sees one ori
   step. The order of boxes is computed in Go (`domain/flow.go`) and TypeScript (`features/flows/flowGraph.ts`);
   change both together, they share test cases. Passed values are data, set after templates are resolved. `httpStatus`
   null means nothing was sent, 0 means no response: never report the second as the first.
-- **MCP server** (`internal/mcpserver`; D116–D121): it must never be able to send or run a request, nor decrypt a secret: add no such
+- **MCP server** (`internal/mcpserver`; D116–D123): it must never be able to send or run a request, nor decrypt a secret: add no such
   method to `Backend`. Everything a tool returns goes through `view`, `hideValue`, `hideURL` or `hideText`; extend
   `TestMCPShowsNoCredentials` with every new field. AI writes go through `service/agent.go`, which locks the workspace and refuses duplicates.
   Every call is recorded by `server.record` (`activity.go`) before it runs. A new tool needs an entry in `toolActions`, takes its workspace
   from `callFrom(ctx).workspace()`, and calls `c.done(...)` as soon as its work is committed; a new request field needs one in `requestFields`.
+  Automation tests are lists of steps for the AI; `flows.go` turns them into boxes and lines and back.
 - **Bodies from a file** (`features/file-body`; D110–D115): everything happens in the browser, and the API sees normal Sends with
   `literalBody: true`. `sandbox/runner.js` and `harness.py` are fixed code loaded as text (`?raw`): the script and rows arrive as data,
   and the frame's policy (`runScript.ts`) must never allow a connection. Cells follow openpyxl. jsdom cannot run the sandbox:
