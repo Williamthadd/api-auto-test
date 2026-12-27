@@ -2,7 +2,7 @@
 //
 //	admin gen-key        print a new random APP_ENCRYPTION_KEY (base64, 32 bytes)
 //	admin key-status     count secrets per encryption key version
-//	admin rotate-keys    re-encrypt all secrets and datasets with the current key
+//	admin rotate-keys    re-encrypt all secrets, datasets and AI connections with the current key
 //
 // Key rotation procedure (docs/security.md):
 //  1. Move the current key to APP_ENCRYPTION_PREVIOUS_KEYS as "N:<key>".
@@ -73,7 +73,7 @@ func run(args []string, out io.Writer) error {
 		if err != nil {
 			return err
 		}
-		if _, err := fmt.Fprintf(out, "re-encrypted %d secret(s) and %d dataset(s) with key version %d\n", rep.Secrets, rep.Datasets, cfg.Keyring.CurrentVersion()); err != nil {
+		if _, err := fmt.Fprintf(out, "re-encrypted %d secret(s), %d dataset(s) and %d AI connection(s) with key version %d\n", rep.Secrets, rep.Datasets, rep.AIConnections, cfg.Keyring.CurrentVersion()); err != nil {
 			return err
 		}
 	}

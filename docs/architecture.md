@@ -53,6 +53,15 @@ domain    types + validation + errors; JSON tags = API shapes (docs/api.md)
 repository  sqlc-generated queries (queries/*.sql) + Store.Tx; every query scoped by workspace_id
 ```
 
+The AI chat sits beside these layers:
+
+```
+httpapi → aichat (the loop: ask the AI, run its calls, wait for the person before a delete)
+             ├→ ai          one client per provider, all with the same interface
+             ├→ mcpserver   the tools, the same as for AI tools in other projects → service
+             └→ service     chats and encrypted provider keys
+```
+
 ## Current state (phase 4)
 
 | Piece | Status |

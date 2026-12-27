@@ -133,4 +133,6 @@ const (
 	AuditMCPRequestDelete    = "mcp.request.delete"
 	AuditMCPFlowCreate       = "mcp.flow.create"
 	AuditMCPFlowUpdate       = "mcp.flow.update"
+	AuditAIConnectionSave    = "ai.connection.save"
+	AuditAIConnectionDelete  = "ai.connection.delete"
 )

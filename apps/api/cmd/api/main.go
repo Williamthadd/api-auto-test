@@ -14,12 +14,16 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/williamthadd/api-auto-test/apps/api/internal/ai"
+	"github.com/williamthadd/api-auto-test/apps/api/internal/aichat"
 	"github.com/williamthadd/api-auto-test/apps/api/internal/authn"
 	"github.com/williamthadd/api-auto-test/apps/api/internal/config"
 	"github.com/williamthadd/api-auto-test/apps/api/internal/database"
+	"github.com/williamthadd/api-auto-test/apps/api/internal/domain"
 	"github.com/williamthadd/api-auto-test/apps/api/internal/guard"
 	"github.com/williamthadd/api-auto-test/apps/api/internal/httpapi"
 	"github.com/williamthadd/api-auto-test/apps/api/internal/logging"
+	"github.com/williamthadd/api-auto-test/apps/api/internal/mcpserver"
 	"github.com/williamthadd/api-auto-test/apps/api/internal/queue"
 	"github.com/williamthadd/api-auto-test/apps/api/internal/repository"
 	"github.com/williamthadd/api-auto-test/apps/api/internal/service"
@@ -85,6 +89,13 @@ func run() error {
 		}
 	}
 
+	if cfg.AITestProviderURL != "" {
+		logger.Warn("AI_TEST_PROVIDER_URL is set: the AI chat talks to a test server, not to the real providers")
+	}
+	chat := aichat.New(svc, mcpserver.NewLocal(svc, logger), map[domain.AIProvider]ai.Client{
+		domain.AIClaude: ai.NewAnthropic(cfg.AITestProviderURL),
+	}, logger)
+
 	router := httpapi.NewRouter(httpapi.Deps{
 		Config: cfg,
 		Logger: logger,
@@ -96,8 +107,10 @@ func run() error {
 		Service:       svc,
 		Authenticator: authenticator,
 		Events:        q,
+		Chat:          chat,
 	})
 	srv := httpapi.NewServer(cfg.HTTPAddr, router, logger)
+	srv.RegisterOnShutdown(chat.Stop) // an answer can take longer than the shutdown may
 
 	errCh := make(chan error, 1)
 	go func() {

@@ -7,6 +7,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/williamthadd/api-auto-test/apps/api/internal/aichat"
 	"github.com/williamthadd/api-auto-test/apps/api/internal/authn"
 	"github.com/williamthadd/api-auto-test/apps/api/internal/service"
 )
@@ -18,6 +19,7 @@ type api struct {
 	logger    *slog.Logger
 	limiter   *userLimiter
 	events    RunEvents
+	chat      *aichat.Engine
 	wsOrigins []string
 }
 
@@ -135,6 +137,19 @@ func (h *api) registerRoutes(v1 *gin.RouterGroup) {
 	ws.DELETE("/runs/:runId", h.handle(h.deleteRun))
 	ws.POST("/runs/delete", h.handle(h.deleteRuns))
 	ws.GET("/runs/:runId/stream", h.streamRun)
+
+	if h.chat != nil {
+		authed.GET("/ai/providers", h.handle(h.listAIProviders))
+		authed.PUT("/ai/connections/:provider", h.handle(h.connectAIProvider))
+		authed.DELETE("/ai/connections/:provider", h.handle(h.disconnectAIProvider))
+		authed.GET("/ai/connections/:provider/models", h.handle(h.listAIModels))
+		ws.GET("/ai-chats", h.handle(h.listAIChats))
+		ws.POST("/ai-chats", h.handle(h.createAIChat))
+		ws.GET("/ai-chats/:id", h.handle(h.getAIChat))
+		ws.DELETE("/ai-chats/:id", h.handle(h.deleteAIChat))
+		ws.POST("/ai-chats/:id/messages", h.sendAIMessage)
+		ws.POST("/ai-chats/:id/decision", h.decideAIDelete)
+	}
 
 	admin := authed.Group("/admin", h.requireAdmin)
 	admin.PUT("/workspaces/:workspaceId/quota", h.handle(h.adminUpdateQuota))

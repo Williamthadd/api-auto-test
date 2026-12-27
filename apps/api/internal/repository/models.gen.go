@@ -14,6 +14,125 @@ import (
 	dbtypes "github.com/williamthadd/api-auto-test/apps/api/internal/repository/dbtypes"
 )
 
+type AiChatEntriesKind string
+
+const (
+	AiChatEntriesKindUser      AiChatEntriesKind = "user"
+	AiChatEntriesKindAssistant AiChatEntriesKind = "assistant"
+	AiChatEntriesKindResult    AiChatEntriesKind = "result"
+)
+
+func (e *AiChatEntriesKind) Scan(src interface{}) error {
+	switch s := src.(type) {
+	case []byte:
+		*e = AiChatEntriesKind(s)
+	case string:
+		*e = AiChatEntriesKind(s)
+	default:
+		return fmt.Errorf("unsupported scan type for AiChatEntriesKind: %T", src)
+	}
+	return nil
+}
+
+type NullAiChatEntriesKind struct {
+	AiChatEntriesKind AiChatEntriesKind
+	Valid             bool // Valid is true if AiChatEntriesKind is not NULL
+}
+
+// Scan implements the Scanner interface.
+func (ns *NullAiChatEntriesKind) Scan(value interface{}) error {
+	if value == nil {
+		ns.AiChatEntriesKind, ns.Valid = "", false
+		return nil
+	}
+	ns.Valid = true
+	return ns.AiChatEntriesKind.Scan(value)
+}
+
+// Value implements the driver Valuer interface.
+func (ns NullAiChatEntriesKind) Value() (driver.Value, error) {
+	if !ns.Valid {
+		return nil, nil
+	}
+	return string(ns.AiChatEntriesKind), nil
+}
+
+func (e AiChatEntriesKind) Valid() bool {
+	switch e {
+	case AiChatEntriesKindUser,
+		AiChatEntriesKindAssistant,
+		AiChatEntriesKindResult:
+		return true
+	}
+	return false
+}
+
+func AllAiChatEntriesKindValues() []AiChatEntriesKind {
+	return []AiChatEntriesKind{
+		AiChatEntriesKindUser,
+		AiChatEntriesKindAssistant,
+		AiChatEntriesKindResult,
+	}
+}
+
+type AiConnectionsMethod string
+
+const (
+	AiConnectionsMethodKey   AiConnectionsMethod = "key"
+	AiConnectionsMethodLogin AiConnectionsMethod = "login"
+)
+
+func (e *AiConnectionsMethod) Scan(src interface{}) error {
+	switch s := src.(type) {
+	case []byte:
+		*e = AiConnectionsMethod(s)
+	case string:
+		*e = AiConnectionsMethod(s)
+	default:
+		return fmt.Errorf("unsupported scan type for AiConnectionsMethod: %T", src)
+	}
+	return nil
+}
+
+type NullAiConnectionsMethod struct {
+	AiConnectionsMethod AiConnectionsMethod
+	Valid               bool // Valid is true if AiConnectionsMethod is not NULL
+}
+
+// Scan implements the Scanner interface.
+func (ns *NullAiConnectionsMethod) Scan(value interface{}) error {
+	if value == nil {
+		ns.AiConnectionsMethod, ns.Valid = "", false
+		return nil
+	}
+	ns.Valid = true
+	return ns.AiConnectionsMethod.Scan(value)
+}
+
+// Value implements the driver Valuer interface.
+func (ns NullAiConnectionsMethod) Value() (driver.Value, error) {
+	if !ns.Valid {
+		return nil, nil
+	}
+	return string(ns.AiConnectionsMethod), nil
+}
+
+func (e AiConnectionsMethod) Valid() bool {
+	switch e {
+	case AiConnectionsMethodKey,
+		AiConnectionsMethodLogin:
+		return true
+	}
+	return false
+}
+
+func AllAiConnectionsMethodValues() []AiConnectionsMethod {
+	return []AiConnectionsMethod{
+		AiConnectionsMethodKey,
+		AiConnectionsMethodLogin,
+	}
+}
+
 type AuthProfilesType string
 
 const (
@@ -1124,6 +1243,42 @@ func AllWorkspaceMembersRoleValues() []WorkspaceMembersRole {
 		WorkspaceMembersRoleEditor,
 		WorkspaceMembersRoleViewer,
 	}
+}
+
+type AiChat struct {
+	ID          uint64
+	WorkspaceID uint64
+	UserID      uint64
+	Title       string
+	Provider    string
+	Model       string
+	Setup       string
+	Confirm     sql.NullString
+	BusyUntil   sql.NullTime
+	CreatedAt   time.Time
+	UpdatedAt   time.Time
+}
+
+type AiChatEntry struct {
+	ChatID    uint64
+	Seq       uint32
+	Kind      AiChatEntriesKind
+	Content   string
+	Native    sql.NullString
+	CreatedAt time.Time
+}
+
+type AiConnection struct {
+	ID         uint64
+	UserID     uint64
+	Provider   string
+	Method     AiConnectionsMethod
+	Account    string
+	Ciphertext []byte
+	Nonce      []byte
+	KeyVersion uint16
+	CreatedAt  time.Time
+	UpdatedAt  time.Time
 }
 
 type AuditLog struct {

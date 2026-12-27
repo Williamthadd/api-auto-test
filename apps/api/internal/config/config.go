@@ -80,6 +80,10 @@ type Config struct {
 	WorkerFlowSlots    int    // concurrent automation flow runs per worker
 	DebugTimeout       time.Duration
 	MaxRunDuration     time.Duration
+
+	// AITestProviderURL (AI_TEST_PROVIDER_URL) sends the AI chat to a fake
+	// provider instead of the real ones, to test the app. Keys go there too.
+	AITestProviderURL string
 }
 
 // IsProduction reports whether the process runs with production defaults.
@@ -311,6 +315,16 @@ func FromLookup(lookup LookupFunc) (Config, error) {
 	cfg.MaxRunDuration, err = parseDuration(get("MAX_RUN_DURATION"), "MAX_RUN_DURATION", 170*time.Hour)
 	if err != nil {
 		errs = append(errs, err)
+	}
+
+	if cfg.AITestProviderURL = strings.TrimSuffix(get("AI_TEST_PROVIDER_URL"), "/"); cfg.AITestProviderURL != "" {
+		u, err := url.Parse(cfg.AITestProviderURL)
+		switch {
+		case prod:
+			errs = append(errs, errors.New("AI_TEST_PROVIDER_URL: is not allowed when APP_ENV=production"))
+		case err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil:
+			errs = append(errs, errors.New("AI_TEST_PROVIDER_URL: must be an http(s) URL without a login"))
+		}
 	}
 
 	if len(errs) > 0 {

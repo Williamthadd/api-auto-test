@@ -147,6 +147,11 @@ func AAD(purpose string, workspaceID uint64) []byte {
 	return []byte("aat/v1/" + purpose + "/ws:" + strconv.FormatUint(workspaceID, 10))
 }
 
+// UserAAD is AAD for a value that belongs to a user instead of a workspace.
+func UserAAD(purpose string, userID uint64) []byte {
+	return []byte("aat/v1/" + purpose + "/user:" + strconv.FormatUint(userID, 10))
+}
+
 // Encrypt seals plaintext with the current key and a fresh random nonce.
 func (k *Keyring) Encrypt(plaintext, aad []byte) (Sealed, error) {
 	nonce := make([]byte, NonceSize)

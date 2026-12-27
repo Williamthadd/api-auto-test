@@ -145,7 +145,7 @@ func TestMigrationsUpDownIntegration(t *testing.T) {
 	t.Cleanup(func() { _ = db.Close() })
 
 	wantTables := []string{
-		"audit_logs", "auth_profile_secrets", "auth_profiles", "collections", "dataset_contents",
+		"ai_chat_entries", "ai_chats", "ai_connections", "audit_logs", "auth_profile_secrets", "auth_profiles", "collections", "dataset_contents",
 		"datasets", "environment_variables", "environments", "flows", "load_profiles", "mcp_activities", "requests",
 		"run_flows", "run_logs", "run_metrics", "run_steps", "run_summaries", "runs", "schema_migrations", "secrets", "target_allowlist",
 		"users", "workspace_members", "workspace_quotas", "workspaces",

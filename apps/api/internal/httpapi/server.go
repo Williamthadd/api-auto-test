@@ -11,6 +11,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/williamthadd/api-auto-test/apps/api/internal/aichat"
 	"github.com/williamthadd/api-auto-test/apps/api/internal/authn"
 	"github.com/williamthadd/api-auto-test/apps/api/internal/config"
 	"github.com/williamthadd/api-auto-test/apps/api/internal/mcpserver"
@@ -30,6 +31,8 @@ type Deps struct {
 	Authenticator authn.Authenticator
 	// Events enables the live run stream (WebSocket).
 	Events RunEvents
+	// Chat enables the AI chat.
+	Chat *aichat.Engine
 }
 
 // WorkerHeartbeatWindow is how recent a worker heartbeat must be to count as alive.
@@ -66,7 +69,7 @@ func NewRouter(d Deps) *gin.Engine {
 	v1 := r.Group("/api/v1")
 	v1.GET("/health", h.details)
 	if d.Service != nil && d.Authenticator != nil {
-		a := &api{svc: d.Service, authn: d.Authenticator, logger: d.Logger, events: d.Events,
+		a := &api{svc: d.Service, authn: d.Authenticator, logger: d.Logger, events: d.Events, chat: d.Chat,
 			limiter:   newUserLimiter(d.Config.RateLimitRPS, d.Config.RateLimitBurst),
 			wsOrigins: originHosts(d.Config.CORSAllowedOrigins)}
 		a.registerRoutes(v1)

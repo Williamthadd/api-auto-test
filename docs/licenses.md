@@ -43,4 +43,5 @@ The project's own license has not been chosen yet. That is the repository owner'
 | fflate | MIT | unzipping .xlsx files in the browser |
 | esbuild (Go package `github.com/evanw/esbuild`) | MIT | parsing hooks scripts before they run |
 | modelcontextprotocol/go-sdk | Apache-2.0 (older parts MIT) | MCP server in the API |
+| anthropics/anthropic-sdk-go | Apache-2.0 (older parts MIT) | AI chat with Claude, in the API |
 | coder/websocket | ISC | API and testbed WebSocket support |

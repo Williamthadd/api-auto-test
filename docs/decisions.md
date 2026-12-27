@@ -783,3 +783,30 @@ steps, not boxes. There is no tool to delete a test: the app has it, and nobody 
 guess, and a wrong one only shows as a failed step. The AI has to say for each value whether the person showed it a
 response with it (`seen`); otherwise the mapping is stored with `unverified: true`. That changes nothing in a run.
 The page of the test lists these values until the person confirms them or chooses another path.
+
+**D124. The AI chat runs in the API and uses the tools of the MCP server.** `mcpserver.Local` starts the same server
+in memory for each call, so there is one set of tools, checks, masks and one activity log, and the chat gains nothing
+an AI in another project does not have: no sending, no running, no secrets. Running it in the browser would have
+needed the key there. A chat has one workspace; the argument is taken out of the tools, and ignored if it is sent.
+
+**D125. The server asks before anything is deleted.** The tool itself stops (`Local.Call` without an approval), so
+neither a prompt, nor a text in a saved request, nor a bug of the page can skip the question. The question names
+what is in the database, not what the AI says. The answer belongs to one stored call and is used once; a message such
+as "yes" is not an answer, because an AI would have to interpret it. If a request was renamed in between, the delete is
+refused. AI tools in other projects ask their own user, as MCP clients do.
+
+**D126. A chat is stored as the provider sent it and only grows.** Models sign their thoughts for the conversation they
+belong to and refuse one that was changed. So the instructions and tools are kept with the chat, answers are replayed
+byte by byte, and every call gets a result, also if it was stopped, cut off or interrupted by a crash ("not known").
+A tool call that has started is finished and recorded even if the person presses Stop. One message ends after 40
+answers or 15 minutes.
+
+**D127. The answer of a POST is the stream.** One JSON object per line, read with `fetch`. Closing it is the Stop
+button; there is no state to clean up if the page is gone. A chat is locked while the AI works, and the lock runs out
+by itself 3 minutes after the app died.
+
+**D128. Keys of AI providers belong to a user and never come back.** They are encrypted like other secrets, but bound to
+the user and not to a workspace, checked with the provider when they are saved, and rotated with the rest. Claude can
+only be used with an API key: Anthropic does not allow other apps to log in with a Claude subscription. If the
+model declines a harmless task, Anthropic's API may let another Claude model answer (`fallbacks: "default"`).
+`AI_TEST_PROVIDER_URL` points the chat to a fake provider for tests and is refused in production.

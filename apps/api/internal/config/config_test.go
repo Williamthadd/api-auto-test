@@ -152,6 +152,25 @@ func TestFromLookup(t *testing.T) {
 			wantErr: []string{"RUNS_DISABLED", "GUARD_BLOCKED_CIDRS", "WORKER_LOAD_SLOTS"},
 		},
 		{
+			name: "test provider of the AI chat",
+			env:  map[string]string{"MYSQL_DSN": testDSN, "REDIS_URL": testRedis, "APP_ENCRYPTION_KEY": testKey, "AI_TEST_PROVIDER_URL": "http://127.0.0.1:9000/"},
+			check: func(t *testing.T, c Config) {
+				if c.AITestProviderURL != "http://127.0.0.1:9000" {
+					t.Errorf("url = %q", c.AITestProviderURL)
+				}
+			},
+		},
+		{
+			name:    "test provider refused in production",
+			env:     map[string]string{"APP_ENV": "production", "MYSQL_DSN": testDSN, "REDIS_URL": testRedis, "APP_ENCRYPTION_KEY": testKey, "AI_TEST_PROVIDER_URL": "http://127.0.0.1:9000"},
+			wantErr: []string{"AI_TEST_PROVIDER_URL: is not allowed"},
+		},
+		{
+			name:    "test provider that is not a URL",
+			env:     map[string]string{"MYSQL_DSN": testDSN, "REDIS_URL": testRedis, "APP_ENCRYPTION_KEY": testKey, "AI_TEST_PROVIDER_URL": "127.0.0.1:9000"},
+			wantErr: []string{"AI_TEST_PROVIDER_URL: must be"},
+		},
+		{
 			name:    "dev auth refused in production",
 			env:     map[string]string{"APP_ENV": "production", "AUTH_MODE": "dev", "MYSQL_DSN": testDSN, "REDIS_URL": testRedis, "APP_ENCRYPTION_KEY": testKey},
 			wantErr: []string{"AUTH_MODE: dev mode is not allowed"},

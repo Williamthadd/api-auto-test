@@ -120,6 +120,9 @@ func (s *server) record(next mcp.MethodHandler) mcp.MethodHandler {
 		}
 		res, err := next(ctx, method, req)
 		o := c.outcome(res, err)
+		if s.local != nil {
+			s.local.result.ActivityID, s.local.result.Status, s.local.result.Summary = id, o.Status, o.Summary
+		}
 		o.Duration = time.Since(start)
 		// The AI may have hung up; what it did is recorded all the same.
 		finish, cancel := context.WithTimeout(context.WithoutCancel(ctx), finishTimeout)
@@ -237,7 +240,7 @@ func hideMessage(s string) string {
 // clients say it in every call; for others it is the user agent.
 func clientName(r *mcp.CallToolRequest) string {
 	name := ""
-	if info := r.ClientInfo(); info != nil {
+	if info := r.ClientInfo(); info != nil && info.Name != "" {
 		name = strings.TrimSuffix(info.Name+"/"+info.Version, "/")
 	}
 	if extra := r.GetExtra(); name == "" && extra != nil {

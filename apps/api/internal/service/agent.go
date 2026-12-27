@@ -309,8 +309,8 @@ type RequestToRemove struct {
 
 // RemoveRequests deletes requests, all or none (editor). Requests used by an
 // automation test are kept: deleting them would break the test. It returns the
-// deleted requests.
-func (s *Service) RemoveRequests(ctx context.Context, a domain.Actor, items []RequestToRemove) ([]domain.Request, error) {
+// deleted requests. With preview nothing is deleted: it returns what would be.
+func (s *Service) RemoveRequests(ctx context.Context, a domain.Actor, items []RequestToRemove, preview bool) ([]domain.Request, error) {
 	if err := a.Require(domain.RoleEditor); err != nil {
 		return nil, err
 	}
@@ -351,7 +351,7 @@ func (s *Service) RemoveRequests(ctx context.Context, a domain.Actor, items []Re
 				return err
 			}
 		}
-		if err := v.Err(); err != nil {
+		if err := v.Err(); err != nil || preview {
 			return err
 		}
 		for _, it := range items {

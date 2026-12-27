@@ -337,9 +337,9 @@ func QuotaExceeded(limit string, allowed, requested int64) error {
 		Message: fmt.Sprintf("workspace quota %s exceeded: allowed %d, requested %d", limit, allowed, requested)}
 }
 
-// UnavailableError reports a temporary refusal (HTTP 503/504 with Code).
+// UnavailableError reports a temporary refusal (HTTP 502/503/504 with Code).
 type UnavailableError struct {
-	Code    string // runs_disabled | debug_timeout
+	Code    string // runs_disabled | debug_timeout | ai_… (a problem of an AI provider)
 	Message string
 }
 

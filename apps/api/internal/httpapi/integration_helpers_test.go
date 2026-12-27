@@ -64,8 +64,8 @@ func newKeyring(t *testing.T, current uint16, keys map[uint16]string) *secrets.K
 	return kr
 }
 
-// newTestAPI migrates a fresh database and mounts the full API.
-func newTestAPI(t *testing.T) *testAPI {
+// newTestAPI migrates a fresh database and mounts the full API. extend can add to it.
+func newTestAPI(t *testing.T, extend ...func(*Deps)) *testAPI {
 	t.Helper()
 	dsn := testutil.FreshMySQL(t)
 	mg, err := database.NewMigrator(dsn, nil)
@@ -89,7 +89,7 @@ func newTestAPI(t *testing.T) *testAPI {
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	svc := service.New(repository.NewStore(db), kr, limits, logger)
 
-	h := NewRouter(Deps{
+	deps := Deps{
 		Config: config.Config{
 			Env: config.EnvDevelopment, MaxRequestBodyBytes: 1 << 20,
 			RateLimitRPS: 10_000, RateLimitBurst: 10_000,
@@ -97,8 +97,11 @@ func newTestAPI(t *testing.T) *testAPI {
 		Logger:        logger,
 		Service:       svc,
 		Authenticator: headerAuth{},
-	})
-	return &testAPI{t: t, handler: h, db: db, svc: svc, keyring: kr, dsn: dsn}
+	}
+	for _, f := range extend {
+		f(&deps)
+	}
+	return &testAPI{t: t, handler: NewRouter(deps), db: db, svc: svc, keyring: kr, dsn: dsn}
 }
 
 type resp struct {

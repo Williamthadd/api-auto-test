@@ -232,6 +232,10 @@ func TestKeyRotationIntegration(t *testing.T) {
 	}})
 	var ds domain.Dataset
 	api.upload("alice", ws+"/datasets", nil, "d.csv", []byte("x\n1\n")).expect(http.StatusCreated).decode(&ds)
+	alice := userID(api, "alice")
+	if err := api.svc.SaveAIConnection(t.Context(), alice, "", domain.AIConnection{Provider: domain.AIClaude, Method: domain.AIMethodKey}, []byte("ai-key")); err != nil {
+		t.Fatal(err)
+	}
 
 	k1, k2 := strings.Repeat("k", 32), strings.Repeat("n", 32)
 	store := repository.NewStore(api.db)
@@ -242,14 +246,14 @@ func TestKeyRotationIntegration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if rep.Secrets != 2 || rep.Datasets != 1 {
+	if rep.Secrets != 2 || rep.Datasets != 1 || rep.AIConnections != 1 {
 		t.Fatalf("report = %+v", rep)
 	}
-	if rep, _ := rotating.RotateKeys(context.Background(), 10); rep.Secrets != 0 || rep.Datasets != 0 {
+	if rep, _ := rotating.RotateKeys(context.Background(), 10); rep.Secrets != 0 || rep.Datasets != 0 || rep.AIConnections != 0 {
 		t.Fatalf("second pass should be a no-op: %+v", rep)
 	}
 	counts, err := rotating.KeyVersionCounts(context.Background())
-	if err != nil || len(counts) != 1 || counts[2] != 2 {
+	if err != nil || len(counts) != 1 || counts[2] != 3 {
 		t.Fatalf("key versions = %v, %v", counts, err)
 	}
 
@@ -262,6 +266,9 @@ func TestKeyRotationIntegration(t *testing.T) {
 	data, err := retired.DatasetContent(context.Background(), wsID, ds.ID)
 	if err != nil || string(data) != "x\n1\n" {
 		t.Fatalf("dataset after rotation = %q, %v", data, err)
+	}
+	if key, err := retired.AICredential(t.Context(), alice, domain.AIClaude); err != nil || string(key) != "ai-key" {
+		t.Fatalf("ai connection after rotation = %q, %v", key, err)
 	}
 	// The original keyring (key 1 only) can no longer read rotated values.
 	if _, _, err := api.svc.EnvironmentValues(context.Background(), wsID, env.ID); err == nil {

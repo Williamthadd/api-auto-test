@@ -41,7 +41,7 @@ type Backend interface {
 	EnsureCollection(ctx context.Context, a domain.Actor, parentID *uint64, name string) (domain.Collection, bool, error)
 	AddRequests(ctx context.Context, a domain.Actor, collectionID uint64, items []service.NewRequest, preview bool) ([]service.AddedRequest, error)
 	EditRequest(ctx context.Context, a domain.Actor, id uint64, variantOf *uint64, edit func(*domain.RequestSpec) error) (before, after domain.Request, err error)
-	RemoveRequests(ctx context.Context, a domain.Actor, items []service.RequestToRemove) ([]domain.Request, error)
+	RemoveRequests(ctx context.Context, a domain.Actor, items []service.RequestToRemove, preview bool) ([]domain.Request, error)
 	ListFlows(ctx context.Context, a domain.Actor) ([]domain.Flow, error)
 	GetFlow(ctx context.Context, a domain.Actor, id uint64) (domain.Flow, error)
 	AddFlow(ctx context.Context, a domain.Actor, f domain.FlowSpec) (domain.Flow, error)
@@ -82,6 +82,7 @@ type server struct {
 	backend Backend
 	logger  *slog.Logger
 	caller  Caller
+	local   *localCall // only for a call of the app's own chat
 }
 
 // Handler serves MCP over HTTP (POST, "streamable HTTP" without sessions).
@@ -195,6 +196,9 @@ type workspaceArg struct {
 // resolveActor finds the workspace of a call before its tool runs, from the raw
 // arguments: a call that is refused for other arguments is recorded there too.
 func (s *server) resolveActor(ctx context.Context, arguments json.RawMessage) (domain.Actor, error) {
+	if s.local != nil {
+		return s.backend.ResolveActor(ctx, s.caller.User, s.local.workspaceID, s.caller.IP)
+	}
 	var in workspaceArg
 	_ = json.Unmarshal(arguments, &in) // the schema check reports what is wrong
 	id := in.WorkspaceID
@@ -642,9 +646,16 @@ func (s *server) deleteRequests(ctx context.Context, in deleteRequestsInput) (an
 	if err != nil {
 		return nil, err
 	}
-	removed, err := s.backend.RemoveRequests(ctx, a, items)
+	if s.local != nil && s.local.approval == Declined {
+		return nil, errDeclined
+	}
+	ask := s.local != nil && s.local.approval != Approved
+	removed, err := s.backend.RemoveRequests(ctx, a, items, ask)
 	if err != nil {
 		return nil, err
+	}
+	if ask {
+		return s.local.ask(c, removed), nil
 	}
 	profiles := s.profileNames(ctx, a, removed...)
 	gone := make([]domain.MCPItem, len(removed))

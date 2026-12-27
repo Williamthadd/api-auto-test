@@ -30,7 +30,7 @@ completed in phase 8.
 | **Secrets at rest:** AES-256-GCM, random 96-bit nonce per value, versioned keyring (`key_version`), AAD = purpose + workspace id (a ciphertext copied to another workspace won't decrypt) | `internal/secrets` |
 | Dataset files encrypted the same way (they often hold per-VU credentials) | `service/datasets.go` |
 | Secret values are **write-only**: responses carry `hasValue`, never the value. Verified by an integration test that scans every response body and every text/JSON/blob column of the database for a sentinel | `TestSecretsNeverReturnedIntegration` |
-| Decryption only through `EnvironmentValues`, `AuthProfileSecretValues` and `DatasetContent`, which are for the run pipeline and never exposed over HTTP | `internal/service` |
+| Decryption only through `EnvironmentValues`, `AuthProfileSecretValues` and `DatasetContent`, which are for the run pipeline and never exposed over HTTP. `AICredential` is only for the AI chat | `internal/service` |
 | **Workspace scoping in SQL** (every query filters `workspace_id`), cross-entity references checked inside the workspace, 404 for non-members. Verified by `TestWorkspaceScopingIntegration` | `internal/repository/queries`, `service` |
 | Roles (viewer / editor / owner) and global admin, enforced in the service layer | `domain.Actor.Require` |
 | Audit log for secret, allowlist, quota, member, auth-profile and dataset changes (keys and names only, never values) | `service.audit` |
@@ -149,6 +149,19 @@ have not been checked.
 | The record is masked like the output. Arguments that did not pass the schema check are not kept, as they can hold anything | `mcpserver/activity.go`, `TestMCPShowsNoCredentials` |
 | The person can read the record, nobody can change it over the API, and the AI has no tool for it | `handlers_mcp.go` |
 
+## Implemented (AI chat)
+
+| Control | Where |
+| --- | --- |
+| The same tools and limits as the MCP server: nothing is sent or run, credentials are hidden, every call is recorded | `mcpserver.Local`, `TestMCPCannotSend` |
+| Nothing is deleted before the person has pressed the button for exactly that; enforced by the server | `mcpserver/server.go`, `TestLocalAsksBeforeEveryDelete`, `TestAIChatDeletesOnlyWhenConfirmed` |
+| Provider keys: encrypted (AAD = purpose + user), never in a response, log, audit entry or prompt; never sent on to a redirect | `service/ai.go`, `internal/ai`, `assertKeyHidden` |
+| Tokens that a person pastes into the chat are replaced by a mark if they are recognized, before they are stored or sent | `mcpserver.HideCredentials` |
+| Chats belong to one user in one workspace; others get 404 | `queries/ai.sql`, `TestAIChatCreates` |
+
+What the AI reads (names, addresses, headers and bodies of saved requests, without the credentials the app
+recognizes) and the messages go to the provider the person chose.
+
 ## Planned, by phase
 
 | Requirement | Phase |
@@ -179,6 +192,7 @@ worker (Redis carries ids only; the worker re-reads MySQL and re-checks scripts)
 | A saved file script attacks the member who runs it | Sealed frame and worker without origin or network (D111); every body is shown before it is sent | Implemented; tested in Chrome |
 | An AI tool sends requests to production through the MCP server | It has no such function (D117). An AI with a shell can still use `curl`, against the saved URL or this app's API; it is only told not to | Implemented; the shell is outside this app's control |
 | An AI tool reads credentials through the MCP server | Hidden (D117). A secret in a field with a harmless name and without a known pattern is not recognized | Implemented, with that limit |
+| A text in a saved request or a pasted text tells the AI of the chat to do something else | It can only do what its tools can: no sending, deletes need the person's button, changes are shown with before and after and recorded | Implemented; an unwanted change is seen, not prevented |
 | Quota abuse (VUs, duration, concurrency, runs per day) | Checked under a row lock; rejected with the limit named; kill switch | Implemented |
 | Credential stuffing through login flows | One retry per second per VU on a failed login; a bad login fails the run at setup | Implemented |
 | Cross-workspace access | Every query filters by workspace; non-members get 404; tested | Implemented |

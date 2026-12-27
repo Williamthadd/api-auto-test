@@ -70,6 +70,8 @@ func respondError(c *gin.Context, logger *slog.Logger, err error) {
 		status := http.StatusServiceUnavailable
 		if ue.Code == "debug_timeout" {
 			status = http.StatusGatewayTimeout
+		} else if strings.HasPrefix(ue.Code, "ai_") {
+			status = http.StatusBadGateway
 		}
 		writeError(c, status, ue.Code, ue.Message)
 	case errors.Is(err, domain.ErrNotFound):

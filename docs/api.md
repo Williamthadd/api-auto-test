@@ -39,6 +39,7 @@ Base path: `/api/v1`. Every resource lives under a workspace:
   | `target_not_allowlisted` | 403 (`REQUIRE_TARGET_ALLOWLIST` and the host isn't verified) |
   | `runs_disabled` | 503 (`RUNS_DISABLED`) |
   | `debug_timeout` | 504 (no worker finished the Send in time) |
+  | `ai_key_rejected`, `ai_no_credit`, `ai_rate_limited`, `ai_unavailable`, `ai_rejected` | 502 (what the AI provider answered) |
   | `internal_error` | 500 |
 
 - **Secrets are write-only.** Responses carry `hasValue: true` and never the value.
@@ -91,6 +92,12 @@ Base path: `/api/v1`. Every resource lives under a workspace:
 | `DELETE /workspaces/{w}/runs/{runId}` | editor | `204`; deletes a finished run with its summary, metrics, logs and steps; `409` while it is queued or running (abort it first) |
 | `POST /workspaces/{w}/runs/delete` | editor | `{ids: [...]}` (1–100) → `{deleted: n}`; all or nothing: an unknown id is `404`, an active run `409` |
 | `GET /workspaces/{w}/runs/{runId}/stream` | viewer | WebSocket of `RunEvent` JSON messages (below) |
+| `GET /ai/providers` | signed in | the AI providers of the chat (below), with the user's own connections |
+| `PUT/DELETE /ai/connections/{provider}` | signed in | connect with an API key: `{key}`, which is checked with the provider; `204` |
+| `GET /ai/connections/{provider}/models` | signed in | `[{id, name}]` that can use tools, the recommended one first; `409` if not connected |
+| `GET/POST /workspaces/{w}/ai-chats` · `GET/DELETE …/{id}` | viewer | the user's own chats, newest first; other members get `404`. POST takes `{provider, model, title?}` |
+| `POST /workspaces/{w}/ai-chats/{id}/messages` | viewer | `{text, open?: {type: request\|flow, id}}`; streams what the AI does |
+| `POST /workspaces/{w}/ai-chats/{id}/decision` | viewer | `{callId, approve}`: whether the AI may delete what it asked for; streams how it goes on |
 | `PUT /admin/workspaces/{w}/quota` | admin | `{maxVus, maxDurationSec, maxConcurrentRuns, maxRunsPerDay, maxFlowRunsPerDay?}`; leaving out `maxFlowRunsPerDay` keeps its value |
 | `POST /admin/workspaces/{w}/allowlist/{id}/verify` | admin | manual verification |
 
@@ -131,6 +138,41 @@ Every tool call is recorded (D119–D121) and can be read, not changed, over the
   }
 }
 ```
+
+## AI chat
+
+The chat runs in the API (`internal/aichat`): it passes the messages to the provider and runs the tools the AI
+asks for. They are the tools of the MCP server above, so the AI cannot send a request or run a test, what it needs
+a role for needs that role here too, and every call is in the activity log (client `Bichon chat/<model>`).
+
+```jsonc
+{
+  "id": 3, "title": "Add the user requests", "provider": "claude", "model": "claude-opus-5-6",
+  "busy": false,                       // the AI is answering; another message gets 409
+  "confirm": {                         // or null: the AI wants to delete this and waits for an answer
+    "callId": "toolu_…",
+    "items": [{"id": 7, "name": "List", "method": "GET", "url": "{{baseUrl}}/orders"}]
+  },
+  "entries": [
+    {"seq": 1, "kind": "user", "text": "…", "createdAt": "…", "open": {"type": "request", "id": 7},
+     "masked": true},                  // a token in the text was replaced by a mark and not passed on
+    {"seq": 2, "kind": "assistant", "text": "…", "createdAt": "…", "notes": ["…"],
+     "stop": "error",                  // why it ended early: stopped, length, refused, error, steps
+     "problem": "…"},                  // with stop "error": what went wrong
+    {"seq": 3, "kind": "result", "tool": "update_request", "status": "done", "text": "Changed …",
+     "createdAt": "…", "activityId": 12}  // what a call did; its details are in /mcp-activities/12
+  ]
+}
+```
+
+**Deleting.** A call that deletes does nothing at first. The stream ends with `confirm`, and only `decision` with
+`approve: true` for that `callId` runs it. Any other message counts as "no". What is shown comes from the database,
+not from the AI.
+
+**Streams** are `application/x-ndjson`: one JSON object per line with one of `entry` (a new entry of the chat),
+`text` and `note` (more of the next assistant entry), `tool` (a call starts), `confirm`, and at the end `done: true`,
+with `error` if the app failed. An empty object only keeps the connection open. Errors before the first line are normal
+error responses. Closing the connection stops the AI after the call that is running; what it has written is kept.
 
 ## Request definition (`RequestSpec`)
 

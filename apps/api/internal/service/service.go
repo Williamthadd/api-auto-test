@@ -37,8 +37,9 @@ func (s *Service) Limits() domain.Limits { return s.limits }
 
 // AAD purposes.
 const (
-	aadSecret  = "secret"
-	aadDataset = "dataset"
+	aadSecret       = "secret"
+	aadDataset      = "dataset"
+	aadAIConnection = "ai_connection"
 )
 
 // lookup maps "no rows" to a NotFoundError for entity.
