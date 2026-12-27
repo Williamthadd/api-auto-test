@@ -820,3 +820,26 @@ the open request are loaded again. Unsaved edits are never replaced: the card wa
 **D130. Answers of the AI have no links and no pictures.** The text can be influenced by what is in saved requests. A
 picture would send data to any host as soon as it is shown, and a link with one click. So `Markdown.tsx` knows only
 paragraphs, lists, headings, code and emphasis, makes React elements (never HTML), and shows an address as text.
+
+**D131. One small client for OpenAI, ChatGPT and OpenRouter.** All three speak the Responses API over SSE, with small
+differences (`ai/responses.go` names them). It is written by hand: the chat needs one call, and has to keep the items of
+an answer byte by byte (D126), which the types of an SDK would not. Nothing is stored at the provider (`store: false`).
+An answer that was cut off or refused is shown but not sent again, and its calls are not run.
+
+**D132. Logins are kept in memory until they have worked.** The app creates `state`, the PKCE verifier and `nonce`; after
+a restart the person starts again. The page of the provider leads back to `GET /api/v1/ai/login/callback/{provider}`,
+which has no login of its own: the browser may come back at another address (ChatGPT accepts only `127.0.0.1`, while
+the app is open at `localhost`), so the one-time `state` says whose login it is. The panel asks the server every 1.5
+seconds how it went, because the two windows cannot talk to each other.
+
+**D133. ChatGPT only works on the own computer.** OpenAI offers the use of a ChatGPT plan to apps that run locally, so it
+is not offered in production, and the login has to start at a loopback address. The first login registers the
+app; that registration (`ai_registrations`, no credentials) stays after a logout, because the same account has to use it
+again. The first login shows a note about the plan, and **Using ChatGPT plan** with **Manage usage** stays below the
+chat, as OpenAI asks for. The dev server listens on `127.0.0.1` for the way back.
+
+**D134. Logins are renewed one at a time.** ChatGPT gives out each refresh token once: two renewals at the same
+time, or one whose result is lost, would end the login. So a mutex covers renewing and disconnecting, and a started renewal is
+finished even if the person leaves. That is enough because there is one API process. A login that has ended is removed, so
+the panel offers to log in again. Disconnecting also logs out at ChatGPT, and says so if that did not work. A key
+from OpenRouter can only be deleted by the person, on the website of OpenRouter.

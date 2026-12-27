@@ -37,14 +37,16 @@ interface AiChatState {
   shown: Record<number, number>;
   /** What the person has typed but not sent, by workspace. */
   typed: Record<number, string>;
+  /** The person has read that the chat uses their ChatGPT plan. */
+  planNoted: boolean;
 }
 
 export const useAiChat = create<AiChatState>()(
-  persist(() => ({ live: {}, problems: {}, shown: {}, typed: {} }), {
+  persist((): AiChatState => ({ live: {}, problems: {}, shown: {}, typed: {}, planNoted: false }), {
     name: 'aat.ai-chat',
     storage: createJSONStorage(() => localStorage),
     // After a reload the same chat is there again: the AI may wait for an answer in it.
-    partialize: ({ shown }) => ({ shown }),
+    partialize: ({ shown, planNoted }) => ({ shown, planNoted }),
   }),
 );
 
@@ -164,6 +166,7 @@ async function run(
   } finally {
     running.delete(chatId);
     void qc.invalidateQueries({ queryKey: qk.aiChats(ws) });
+    void qc.invalidateQueries({ queryKey: qk.aiProviders }); // a login can have ended
     // Only then is what was shown meanwhile not needed any more.
     for (let i = 0; i < STOP_CHECKS; i++) {
       const stored = await qc

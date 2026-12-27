@@ -49,7 +49,6 @@ type Turn struct {
 	who   Who
 	chat  service.StoredAIChat
 	setup setup
-	token string
 	first *domain.AIChatEntry // the person's message
 	emit  func(Event)
 
@@ -116,7 +115,7 @@ func (e *Engine) begin(ctx context.Context, w Who, id uint64) (*Turn, error) {
 	t.chat.ID = id
 	var err error
 	if t.chat, err = e.store.GetAIChat(ctx, w.Actor, id); err == nil {
-		if t.token, err = e.token(ctx, w.Actor.UserID, t.chat.Provider); err == nil {
+		if _, err = e.token(ctx, w.Actor.UserID, t.chat.Provider); err == nil {
 			if err = json.Unmarshal(t.chat.Setup, &t.setup); err != nil {
 				err = fmt.Errorf("decode setup of ai chat %d: %w", id, err)
 			}
@@ -125,7 +124,7 @@ func (e *Engine) begin(ctx context.Context, w Who, id uint64) (*Turn, error) {
 	if err != nil {
 		t.chat.ID = id
 		t.end(ctx)
-		return nil, err
+		return nil, visible(err)
 	}
 	return t, nil
 }
@@ -310,21 +309,28 @@ func short(s string) string {
 func (t *Turn) ask(ctx context.Context, step int) (again bool, err error) {
 	var text strings.Builder
 	var notes []string
-	reply, err := t.e.clients[t.chat.Provider].Reply(ctx, t.token, ai.Request{Model: t.chat.Model, System: t.setup.System, Tools: t.setup.Tools, Messages: t.history()},
-		func(e ai.Event) {
-			text.WriteString(e.Text)
-			if e.Note != "" {
-				notes = append(notes, e.Note)
-			}
-			t.emit(Event{Text: e.Text, Note: e.Note})
-		})
+	on := func(e ai.Event) {
+		text.WriteString(e.Text)
+		if e.Note != "" {
+			notes = append(notes, e.Note)
+		}
+		t.emit(Event{Text: e.Text, Note: e.Note})
+	}
+	var reply ai.Reply
+	token, err := t.e.token(ctx, t.who.Actor.UserID, t.chat.Provider) // it can end while the AI works
+	if err == nil {
+		reply, err = t.e.clients[t.chat.Provider].Reply(ctx, token, ai.Request{Model: t.chat.Model, System: t.setup.System, Tools: t.setup.Tools, Messages: t.history()}, on)
+	}
 	if ctx.Err() != nil && err != nil {
 		return false, t.stopped(ctx, text.String())
 	}
 	entry := service.StoredAIEntry{Native: string(reply.Native), AIChatEntry: domain.AIChatEntry{Kind: domain.AIEntryAssistant, Text: reply.Text, Notes: notes}}
 	if err != nil {
 		var problem *ai.Error
-		if !errors.As(err, &problem) {
+		var conflict *domain.ConflictError
+		if errors.As(err, &conflict) {
+			problem = &ai.Error{Message: "The provider was disconnected."}
+		} else if !errors.As(err, &problem) {
 			t.e.logger.ErrorContext(ctx, "ai provider failed", "provider", t.chat.Provider, "model", t.chat.Model, "error", err)
 			problem = &ai.Error{Message: "The app could not talk to the AI because of an internal error; its log has the details."}
 		}

@@ -1,7 +1,7 @@
 import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Route, Routes } from 'react-router';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AiConfirm } from '../../api/types';
 import { must } from '../../test/must';
 import { jsonResponse, renderApp, routeFetch } from '../../test/utils';
@@ -17,7 +17,24 @@ const claude = (connected = true) => ({
   connection: connected
     ? { provider: 'claude', method: 'key', account: '', connectedAt: '2026-12-27T08:00:00Z' }
     : null,
+  account: '',
+  login: null as { waiting: boolean; problem: string } | null,
 });
+type Provider = ReturnType<typeof claude>;
+
+const chatgpt = (more: Partial<Provider> = {}): Provider => ({
+  ...claude(false),
+  id: 'chatgpt',
+  name: 'ChatGPT',
+  methods: ['login'],
+  ...more,
+});
+const loggedIn = {
+  provider: 'chatgpt',
+  method: 'login',
+  account: 'ada@example.test',
+  connectedAt: '2026-12-27T08:00:00Z',
+};
 
 /** A response that the test writes line by line, as the server does. */
 function stream() {
@@ -151,7 +168,7 @@ beforeEach(() => {
     chatOpen: true,
     chatModel: null,
   });
-  useAiChat.setState({ live: {}, problems: {}, shown: {}, typed: {} });
+  useAiChat.setState({ live: {}, problems: {}, shown: {}, typed: {}, planNoted: false });
 });
 
 describe('AI chat', () => {
@@ -192,7 +209,7 @@ describe('AI chat', () => {
         },
         'DELETE /ai/connections/claude': () => {
           server.provider = claude(false);
-          return new Response(null, { status: 204 });
+          return { loggedOut: true };
         },
       },
     });
@@ -217,6 +234,165 @@ describe('AI chat', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Disconnect' }));
     expect(await screen.findByLabelText('Claude API key')).toHaveValue('');
     ask.mockRestore();
+  });
+
+  describe('login', () => {
+    /** The window that the browser opens, or null if it blocks it. */
+    function popup(allowed = true) {
+      const page = { opener: window as unknown, location: { replace: vi.fn() }, close: vi.fn() };
+      vi.spyOn(window, 'open').mockReturnValue(allowed ? (page as unknown as Window) : null);
+      return page;
+    }
+    afterEach(() => {
+      vi.restoreAllMocks();
+    });
+
+    function start(more: Partial<Provider> = {}, routes = {}) {
+      const app = setup({
+        connected: false,
+        routes: {
+          'POST /ai/connections/chatgpt/login': () => {
+            app.server.provider = chatgpt({ login: { waiting: true, problem: '' } });
+            return { url: 'https://login.example.test/authorize?state=s' };
+          },
+          'GET /ai/connections/chatgpt/models': () => ({
+            items: [{ id: 'gpt-6.2-sol', name: 'GPT-6.2 Sol' }],
+          }),
+          ...routes,
+        },
+      });
+      app.server.provider = chatgpt(more);
+      return app;
+    }
+
+    it('opens the page of the provider, waits, and says once that the plan is used', async () => {
+      const page = popup();
+      const { server, calls } = start();
+      expect(screen.queryByLabelText('ChatGPT API key')).not.toBeInTheDocument();
+      await userEvent.click(await screen.findByRole('button', { name: 'Continue with ChatGPT' }));
+      expect(await screen.findByText(/in the other window/)).toBeInTheDocument();
+      expect(page.location.replace).toHaveBeenCalledWith(
+        'https://login.example.test/authorize?state=s',
+      );
+      expect(page.opener).toBeNull();
+      expect(to(calls, 'POST', '/ai/connections/chatgpt/login')[0]).toMatchObject({
+        body: { otherAccount: false },
+      });
+
+      server.provider = chatgpt({ connection: loggedIn });
+      const notice = await screen.findByRole(
+        'dialog',
+        { name: "You're using your ChatGPT plan" },
+        { timeout: 4000 },
+      );
+      await userEvent.click(within(notice).getByRole('button', { name: 'Got it' }));
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+      expect(localStorage.getItem('aat.ai-chat')).toContain('"planNoted":true');
+      expect(await screen.findByRole('option', { name: 'GPT-6.2 Sol' })).toBeInTheDocument();
+      expect(screen.getByText('Using ChatGPT plan')).toBeInTheDocument();
+      expect(screen.getByRole('link', { name: 'Manage usage' })).toHaveAttribute(
+        'href',
+        'https://chatgpt.com/settings/usage',
+      );
+    });
+
+    it('gives a link if the browser blocks the window, and can be canceled', async () => {
+      popup(false);
+      const { server } = start(
+        {},
+        {
+          'DELETE /ai/connections/chatgpt/login': () => {
+            server.provider = chatgpt();
+            return new Response(null, { status: 204 });
+          },
+        },
+      );
+      await userEvent.click(await screen.findByRole('button', { name: 'Continue with ChatGPT' }));
+      const link = await screen.findByRole('link', { name: 'Open the login page' });
+      expect(link).toHaveAttribute('href', 'https://login.example.test/authorize?state=s');
+      expect(link).toHaveAttribute('rel', 'noreferrer');
+      await userEvent.click(screen.getByRole('button', { name: 'Cancel the login' }));
+      expect(
+        await screen.findByRole('button', { name: 'Continue with ChatGPT' }),
+      ).toBeInTheDocument();
+    });
+
+    it('says why a login did not work, and offers another account', async () => {
+      const page = popup();
+      const { calls } = start(
+        {
+          account: 'ada@example.test',
+          login: { waiting: false, problem: 'The login was canceled at ChatGPT.' },
+        },
+        {
+          'POST /ai/connections/chatgpt/login': () =>
+            jsonResponse(
+              { error: { code: 'conflict', message: 'a login only works on this computer' } },
+              409,
+            ),
+        },
+      );
+      expect(await screen.findByRole('alert')).toHaveTextContent('canceled at ChatGPT');
+      expect(screen.getByText(/Last used with ada@example.test/)).toBeInTheDocument();
+      await userEvent.click(screen.getByRole('button', { name: 'Use another account' }));
+      expect(await screen.findByText(/only works on this computer/)).toBeInTheDocument();
+      expect(page.close).toHaveBeenCalled();
+      expect(page.location.replace).not.toHaveBeenCalled();
+      expect(to(calls, 'POST', '/ai/connections/chatgpt/login')[0]).toMatchObject({
+        body: { otherAccount: true },
+      });
+    });
+
+    it('logs out, and says so if the provider could not be told', async () => {
+      const { server } = start(
+        { connection: loggedIn },
+        {
+          'DELETE /ai/connections/chatgpt': () => {
+            server.provider = chatgpt({ account: 'ada@example.test' });
+            return { loggedOut: false };
+          },
+        },
+      );
+      useAiChat.setState({ planNoted: true });
+      await userEvent.click(await screen.findByRole('button', { name: 'Providers' }));
+      expect(await screen.findByText(/ada@example.test, since/)).toBeInTheDocument();
+      const ask = vi.spyOn(window, 'confirm').mockReturnValue(true);
+      await userEvent.click(screen.getByRole('button', { name: 'Disconnect' }));
+      expect(ask).toHaveBeenCalledWith(expect.stringContaining('log in again'));
+      expect(await screen.findByText(/ChatGPT could not be told/)).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Continue with ChatGPT' })).toBeInTheDocument();
+    });
+
+    it('notices that a login has ended', async () => {
+      const { server } = start(
+        { connection: loggedIn },
+        {
+          'GET /ai/connections/chatgpt/models': () => {
+            server.provider = chatgpt({ account: 'ada@example.test' });
+            return jsonResponse(
+              { error: { code: 'ai_key_rejected', message: 'The login at ChatGPT has ended.' } },
+              503,
+            );
+          },
+        },
+      );
+      useAiChat.setState({ planNoted: true });
+      expect(await screen.findByText(/Last used with ada@example.test/)).toBeInTheDocument();
+    });
+
+    it('offers a login and a key where both are possible', async () => {
+      const { server } = setup({ connected: false });
+      server.provider = {
+        ...claude(false),
+        id: 'openrouter',
+        name: 'OpenRouter',
+        methods: ['login', 'key'],
+      };
+      const box = await screen.findByRole('region', { name: 'OpenRouter' });
+      expect(within(box).getByRole('button', { name: 'Log in with OpenRouter' })).toBeEnabled();
+      expect(within(box).getByLabelText('OpenRouter API key')).toBeInTheDocument();
+      expect(within(box).getByText(/creates a key in your OpenRouter account/)).toBeInTheDocument();
+    });
   });
 
   it('starts a chat, shows the answer while it is written and what was changed', async () => {

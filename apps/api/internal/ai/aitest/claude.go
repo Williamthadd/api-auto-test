@@ -32,6 +32,7 @@ type Answer struct {
 	Stop   string        // default: tool_use if a tool is called, else end_turn
 	Status int           // an HTTP error instead of an answer
 	Error  string        // its message, or with status 200 an error in the middle of the answer
+	Code   any           // of the error, for the Responses API
 	Wait   chan struct{} // before the end, wait until this is closed or the client is gone
 }
 

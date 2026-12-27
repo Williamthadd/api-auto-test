@@ -70,13 +70,6 @@ func (c *Anthropic) Models(ctx context.Context, token string) ([]Model, error) {
 	return out, nil
 }
 
-func btoi(b bool) int {
-	if b {
-		return 1
-	}
-	return 0
-}
-
 // Reply implements Client.
 func (c *Anthropic) Reply(ctx context.Context, token string, r Request, on func(Event)) (Reply, error) {
 	params, err := claudeParams(r)

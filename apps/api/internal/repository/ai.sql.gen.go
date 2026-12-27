@@ -71,6 +71,23 @@ func (q *Queries) CreateAIChat(ctx context.Context, arg CreateAIChatParams) (int
 	return result.LastInsertId()
 }
 
+const createAIRegistration = `-- name: CreateAIRegistration :exec
+INSERT INTO ai_registrations (user_id, provider, host_id) VALUES (?, ?, ?)
+ON DUPLICATE KEY UPDATE updated_at = updated_at
+`
+
+type CreateAIRegistrationParams struct {
+	UserID   uint64
+	Provider string
+	HostID   string
+}
+
+// Keeps one that exists.
+func (q *Queries) CreateAIRegistration(ctx context.Context, arg CreateAIRegistrationParams) error {
+	_, err := q.db.ExecContext(ctx, createAIRegistration, arg.UserID, arg.Provider, arg.HostID)
+	return err
+}
+
 const deleteAIChat = `-- name: DeleteAIChat :execrows
 DELETE FROM ai_chats
 WHERE id = ? AND workspace_id = ? AND user_id = ? AND (busy_until IS NULL OR busy_until < ?)
@@ -189,6 +206,34 @@ func (q *Queries) GetAIConnection(ctx context.Context, arg GetAIConnectionParams
 		&i.KeyVersion,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const getAIRegistration = `-- name: GetAIRegistration :one
+SELECT host_id, client_id, subject, account FROM ai_registrations WHERE user_id = ? AND provider = ?
+`
+
+type GetAIRegistrationParams struct {
+	UserID   uint64
+	Provider string
+}
+
+type GetAIRegistrationRow struct {
+	HostID   string
+	ClientID string
+	Subject  string
+	Account  string
+}
+
+func (q *Queries) GetAIRegistration(ctx context.Context, arg GetAIRegistrationParams) (GetAIRegistrationRow, error) {
+	row := q.db.QueryRowContext(ctx, getAIRegistration, arg.UserID, arg.Provider)
+	var i GetAIRegistrationRow
+	err := row.Scan(
+		&i.HostID,
+		&i.ClientID,
+		&i.Subject,
+		&i.Account,
 	)
 	return i, err
 }
@@ -455,6 +500,29 @@ func (q *Queries) SaveAIConnection(ctx context.Context, arg SaveAIConnectionPara
 		arg.Ciphertext,
 		arg.Nonce,
 		arg.KeyVersion,
+	)
+	return err
+}
+
+const saveAIRegistration = `-- name: SaveAIRegistration :exec
+UPDATE ai_registrations SET client_id = ?, subject = ?, account = ? WHERE user_id = ? AND provider = ?
+`
+
+type SaveAIRegistrationParams struct {
+	ClientID string
+	Subject  string
+	Account  string
+	UserID   uint64
+	Provider string
+}
+
+func (q *Queries) SaveAIRegistration(ctx context.Context, arg SaveAIRegistrationParams) error {
+	_, err := q.db.ExecContext(ctx, saveAIRegistration,
+		arg.ClientID,
+		arg.Subject,
+		arg.Account,
+		arg.UserID,
+		arg.Provider,
 	)
 	return err
 }

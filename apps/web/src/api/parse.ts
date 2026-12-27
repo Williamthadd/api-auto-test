@@ -273,8 +273,25 @@ export function parseAiProviders(v: unknown): AiProvider[] {
       ...o,
       methods: list(o.methods),
       connection: isRecord(o.connection) ? o.connection : null,
+      account: typeof o.account === 'string' ? o.account : '',
+      login: isRecord(o.login)
+        ? {
+            waiting: o.login.waiting === true,
+            problem: typeof o.login.problem === 'string' ? o.login.problem : '',
+          }
+        : null,
     } as unknown as AiProvider;
   });
+}
+
+export function parseLoggedOut(v: unknown): boolean {
+  return record(v, 'AI provider').loggedOut === true;
+}
+
+export function parseLoginUrl(v: unknown): string {
+  const url = string(record(v, 'AI login').url, 'AI login');
+  if (!/^https?:\/\//.test(url)) throw new Error('Unexpected address of the login page');
+  return url;
 }
 
 export function parseAiModels(v: unknown): AiModel[] {

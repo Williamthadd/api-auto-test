@@ -57,9 +57,9 @@ The AI chat sits beside these layers:
 
 ```
 httpapi → aichat (the loop: ask the AI, run its calls, wait for the person before a delete)
-             ├→ ai          one client per provider, all with the same interface
+             ├→ ai          one client per provider, all with the same interface; logins
              ├→ mcpserver   the tools, the same as for AI tools in other projects → service
-             └→ service     chats and encrypted provider keys
+             └→ service     chats and encrypted provider keys and logins
 ```
 
 ## Current state (phase 4)

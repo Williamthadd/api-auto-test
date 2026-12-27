@@ -19,6 +19,8 @@ import {
   parseAiChatWithEntries,
   parseAiModels,
   parseAiProviders,
+  parseLoggedOut,
+  parseLoginUrl,
   parseMcpActivityPage,
   parseMcpActivityWithDetail,
   parseMe,
@@ -451,8 +453,18 @@ export async function connectAiProvider(provider: string, key: string): Promise<
   await call(`/ai/connections/${provider}`, 'PUT', { key });
 }
 
-export async function disconnectAiProvider(provider: string): Promise<void> {
-  await call(`/ai/connections/${provider}`, 'DELETE');
+/** Returns false if the provider could not be told that the person has logged out. */
+export async function disconnectAiProvider(provider: string): Promise<boolean> {
+  return parseLoggedOut(await call(`/ai/connections/${provider}`, 'DELETE'));
+}
+
+/** Returns the page of the provider where the person logs in. */
+export async function startAiLogin(provider: string, otherAccount: boolean): Promise<string> {
+  return parseLoginUrl(await call(`/ai/connections/${provider}/login`, 'POST', { otherAccount }));
+}
+
+export async function cancelAiLogin(provider: string): Promise<void> {
+  await call(`/ai/connections/${provider}/login`, 'DELETE');
 }
 
 export async function fetchAiModels(provider: string): Promise<AiModel[]> {

@@ -418,6 +418,10 @@ export interface AiProvider {
   methods: AiMethod[];
   /** The user's own connection. The key or login itself never leaves the server. */
   connection: { method: AiMethod; account: string; connectedAt: string } | null;
+  /** Who was logged in last, if the provider remembers it. */
+  account: string;
+  /** A login that was started and has not worked, or not yet. */
+  login: { waiting: boolean; problem: string } | null;
 }
 
 export interface AiModel {

@@ -50,12 +50,23 @@ type chatAPI struct {
 	wsID   uint64
 }
 
-func newChatAPI(t *testing.T) *chatAPI {
+func newChatAPI(t *testing.T, others ...*aitest.Responses) *chatAPI {
 	t.Helper()
 	c := &chatAPI{claude: aitest.NewClaude(t), log: &syncBuffer{}}
+	clients := map[domain.AIProvider]ai.Client{domain.AIClaude: ai.NewAnthropic(c.claude.URL)}
+	for _, o := range others {
+		switch o.Kind {
+		case aitest.OpenAI:
+			clients[domain.AIOpenAI] = ai.NewOpenAI(o.URL)
+		case aitest.ChatGPT:
+			clients[domain.AIChatGPT] = ai.NewChatGPT(o.URL)
+		case aitest.OpenRouter:
+			clients[domain.AIOpenRouter] = ai.NewOpenRouter(o.URL)
+		}
+	}
 	c.testAPI = newTestAPI(t, func(d *Deps) {
 		d.Logger = slog.New(slog.NewTextHandler(c.log, &slog.HandlerOptions{Level: slog.LevelDebug}))
-		c.engine = aichat.New(d.Service, mcpserver.NewLocal(d.Service, d.Logger), map[domain.AIProvider]ai.Client{domain.AIClaude: ai.NewAnthropic(c.claude.URL)}, d.Logger)
+		c.engine = aichat.New(d.Service, mcpserver.NewLocal(d.Service, d.Logger), clients, d.Logger)
 		d.Chat = c.engine
 	})
 	c.wsID, c.base = c.workspace("alice", "A")
@@ -178,7 +189,8 @@ func TestAIConnections(t *testing.T) {
 		t.Error("bob sees the connection of alice")
 	}
 	c.do("bob", http.MethodDelete, "/ai/connections/claude", nil).expect(http.StatusNotFound)
-	c.do("alice", http.MethodDelete, "/ai/connections/claude", nil).expect(http.StatusNoContent)
+	c.do("alice", http.MethodPost, "/ai/connections/claude/login", m{}).expect(http.StatusNotFound)
+	c.do("alice", http.MethodDelete, "/ai/connections/claude", nil).expect(http.StatusOK)
 	c.do("alice", http.MethodDelete, "/ai/connections/claude", nil).expect(http.StatusNotFound)
 	c.assertKeyHidden()
 }
@@ -480,7 +492,7 @@ func TestAIChatProblems(t *testing.T) {
 	for _, body := range []any{map[string]any{"text": " "}, map[string]any{"text": strings.Repeat("x", 32_001)}, map[string]any{"text": "x", "open": map[string]any{"type": "run", "id": 1}}} {
 		c.do("alice", http.MethodPost, path, body).expect(http.StatusBadRequest)
 	}
-	c.do("alice", http.MethodDelete, "/ai/connections/claude", nil).expect(http.StatusNoContent)
+	c.do("alice", http.MethodDelete, "/ai/connections/claude", nil).expect(http.StatusOK)
 	c.do("alice", http.MethodPost, path, map[string]string{"text": "x"}).expect(http.StatusConflict)
 	if last().Text != "Use a profile" {
 		t.Error("a refused message was stored")

@@ -93,7 +93,11 @@ Base path: `/api/v1`. Every resource lives under a workspace:
 | `POST /workspaces/{w}/runs/delete` | editor | `{ids: [...]}` (1–100) → `{deleted: n}`; all or nothing: an unknown id is `404`, an active run `409` |
 | `GET /workspaces/{w}/runs/{runId}/stream` | viewer | WebSocket of `RunEvent` JSON messages (below) |
 | `GET /ai/providers` | signed in | the AI providers of the chat (below), with the user's own connections |
-| `PUT/DELETE /ai/connections/{provider}` | signed in | connect with an API key: `{key}`, which is checked with the provider; `204` |
+| `PUT /ai/connections/{provider}` | signed in | connect with an API key: `{key}`, which is checked with the provider; `204` |
+| `DELETE /ai/connections/{provider}` | signed in | forget the key or login: `{loggedOut}`; `false` if the provider could not be told that a login has ended |
+| `POST /ai/connections/{provider}/login` | signed in | start a login: `{otherAccount?}` → `{url}`, the page to open at the provider. It leads back to the `Origin` of this request, which has to be `http://localhost`, a loopback address or https (ChatGPT: not https); otherwise `409` |
+| `DELETE /ai/connections/{provider}/login` | signed in | forget a login that was started; `204` |
+| `GET /ai/login/callback/{provider}` | the `state` in the address | where the page of the provider leads back to; an HTML page for the person |
 | `GET /ai/connections/{provider}/models` | signed in | `[{id, name}]` that can use tools, the recommended one first; `409` if not connected |
 | `GET/POST /workspaces/{w}/ai-chats` · `GET/DELETE …/{id}` | viewer | the user's own chats, newest first; other members get `404`. POST takes `{provider, model, title?}` |
 | `POST /workspaces/{w}/ai-chats/{id}/messages` | viewer | `{text, open?: {type: request\|flow, id}}`; streams what the AI does |
@@ -144,6 +148,21 @@ Every tool call is recorded (D119–D121) and can be read, not changed, over the
 The chat runs in the API (`internal/aichat`): it passes the messages to the provider and runs the tools the AI
 asks for. They are the tools of the MCP server above, so the AI cannot send a request or run a test, what it needs
 a role for needs that role here too, and every call is in the activity log (client `Bichon chat/<model>`).
+
+A provider can be connected with each of its `methods`. After a login was started, ask for the list again until
+`login` is `null` (it has worked) or has a `problem`:
+
+```jsonc
+{
+  "id": "chatgpt", "name": "ChatGPT",       // claude, chatgpt, openai, openrouter
+  "methods": ["login"],                     // key, login
+  "connection": null,                       // or {"provider", "method", "account", "connectedAt"}
+  "account": "ada@example.test",            // who was logged in last, if that is remembered; or ""
+  "login": {"waiting": true, "problem": ""} // or null
+}
+```
+
+A chat:
 
 ```jsonc
 {

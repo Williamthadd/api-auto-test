@@ -171,6 +171,20 @@ export function Alert({
   );
 }
 
+/** A link to another website, which opens beside the app and is not told where it was. */
+export function ExternalLink({ href, children }: { href: string; children: ReactNode }) {
+  return (
+    <a
+      href={href}
+      target="_blank"
+      rel="noreferrer"
+      className="text-indigo-600 underline dark:text-indigo-400"
+    >
+      {children}
+    </a>
+  );
+}
+
 export function ErrorAlert({ error, className }: { error: unknown; className?: string }) {
   const { message, details } = describeError(error);
   return (

@@ -9,7 +9,8 @@ const apiTarget = process.env.API_PROXY_TARGET ?? 'http://127.0.0.1:8088';
 export default defineConfig({
   plugins: [react(), tailwindcss()],
   server: {
-    host: 'localhost',
+    // The login with ChatGPT leads back to 127.0.0.1; http://localhost:5173 works as well.
+    host: '127.0.0.1',
     port: 5173,
     strictPort: true,
     proxy: {

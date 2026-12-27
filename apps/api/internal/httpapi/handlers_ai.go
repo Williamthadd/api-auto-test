@@ -1,8 +1,12 @@
 package httpapi
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
+	"html/template"
 	"net/http"
 	"sync"
 	"time"
@@ -34,8 +38,64 @@ func (h *api) connectAIProvider(c *gin.Context) (int, any, error) {
 	return noContent, nil, h.chat.ConnectKey(c.Request.Context(), userFrom(c), c.ClientIP(), domain.AIProvider(c.Param("provider")), body.Key)
 }
 
+// disconnectAIProvider forgets a key or login. loggedOut is false if the provider
+// could not be reached, so that the person can end the login there.
 func (h *api) disconnectAIProvider(c *gin.Context) (int, any, error) {
-	return noContent, nil, h.chat.Disconnect(c.Request.Context(), userFrom(c), c.ClientIP(), domain.AIProvider(c.Param("provider")))
+	ended, err := h.chat.Disconnect(c.Request.Context(), userFrom(c), c.ClientIP(), domain.AIProvider(c.Param("provider")))
+	return http.StatusOK, gin.H{"loggedOut": ended}, err
+}
+
+const aiLoginPath = "/ai/login/callback/"
+
+// startAILogin returns the page of the provider where the person logs in. The page
+// leads back to the address at which the person has opened the app.
+func (h *api) startAILogin(c *gin.Context) (int, any, error) {
+	var body struct {
+		OtherAccount bool `json:"otherAccount"`
+	}
+	if err := decodeJSON(c, &body); err != nil {
+		return 0, nil, err
+	}
+	p := domain.AIProvider(c.Param("provider"))
+	address, err := h.chat.StartLogin(c.Request.Context(), userFrom(c), p, c.GetHeader("Origin"), "/api/v1"+aiLoginPath+string(p), body.OtherAccount)
+	return http.StatusOK, gin.H{"url": address}, err
+}
+
+func (h *api) cancelAILogin(c *gin.Context) (int, any, error) {
+	h.chat.CancelLogin(userFrom(c), domain.AIProvider(c.Param("provider")))
+	return noContent, nil, nil
+}
+
+const aiLoginStyle = `body{font:16px/1.5 system-ui,sans-serif;max-width:32rem;margin:15vh auto;padding:0 1.5rem;text-align:center}`
+
+var (
+	aiLoginPage = template.Must(template.New("login").Parse(`<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><meta name="color-scheme" content="light dark">
+<title>Bichon Test</title><style>` + aiLoginStyle + `</style></head>
+<body>{{if .}}<h1>Not connected</h1><p>{{.}}</p><p>Close this window and go back to Bichon Test.</p>
+{{else}}<h1>Connected</h1><p>You can close this window and go back to Bichon Test.</p>{{end}}</body></html>
+`))
+	aiLoginPolicy = func() string {
+		sum := sha256.Sum256([]byte(aiLoginStyle))
+		return "default-src 'none'; frame-ancestors 'none'; style-src 'sha256-" + base64.StdEncoding.EncodeToString(sum[:]) + "'"
+	}()
+)
+
+// finishAILogin is where the page of a provider leads back to. The browser may come
+// here without being logged in to the app: the state in the address is the proof.
+func (h *api) finishAILogin(c *gin.Context) {
+	problem := h.chat.FinishLogin(c.Request.Context(), c.ClientIP(), domain.AIProvider(c.Param("provider")), c.Request.URL.Query())
+	var page bytes.Buffer
+	if err := aiLoginPage.Execute(&page, problem); err != nil {
+		respondError(c, h.logger, err)
+		return
+	}
+	status := http.StatusOK
+	if problem != "" {
+		status = http.StatusBadRequest
+	}
+	c.Header("Content-Security-Policy", aiLoginPolicy)
+	c.Data(status, "text/html; charset=utf-8", page.Bytes())
 }
 
 func (h *api) listAIModels(c *gin.Context) (int, any, error) {

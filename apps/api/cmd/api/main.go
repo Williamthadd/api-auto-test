@@ -92,9 +92,7 @@ func run() error {
 	if cfg.AITestProviderURL != "" {
 		logger.Warn("AI_TEST_PROVIDER_URL is set: the AI chat talks to a test server, not to the real providers")
 	}
-	chat := aichat.New(svc, mcpserver.NewLocal(svc, logger), map[domain.AIProvider]ai.Client{
-		domain.AIClaude: ai.NewAnthropic(cfg.AITestProviderURL),
-	}, logger)
+	chat := aichat.New(svc, mcpserver.NewLocal(svc, logger), aiClients(cfg), logger)
 
 	router := httpapi.NewRouter(httpapi.Deps{
 		Config: cfg,
@@ -146,4 +144,24 @@ func provisionDev(ctx context.Context, svc *service.Service) error {
 		return err
 	}
 	return svc.EnsureDevWorkspace(pctx, user)
+}
+
+// aiClients returns the providers of the AI chat. A test server has all of them, each
+// below its own path.
+func aiClients(cfg config.Config) map[domain.AIProvider]ai.Client {
+	at := func(path string) string {
+		if cfg.AITestProviderURL == "" {
+			return ""
+		}
+		return cfg.AITestProviderURL + path
+	}
+	clients := map[domain.AIProvider]ai.Client{
+		domain.AIClaude:     ai.NewAnthropic(cfg.AITestProviderURL),
+		domain.AIOpenAI:     ai.NewOpenAI(at("/openai")),
+		domain.AIOpenRouter: ai.NewOpenRouter(at("/openrouter")),
+	}
+	if !cfg.IsProduction() { // OpenAI allows it only for apps on the person's own computer
+		clients[domain.AIChatGPT] = ai.NewChatGPT(at("/chatgpt"))
+	}
+	return clients
 }

@@ -203,8 +203,12 @@ To start, choose a provider in the panel and connect it:
 | Provider | How to connect |
 | --- | --- |
 | Claude | An API key from the [Claude Console](https://platform.claude.com/settings/keys). A Claude Pro or Max subscription cannot be used here: Anthropic does not allow it for other apps |
+| ChatGPT | **Continue with ChatGPT**: log in and allow the app to use your plan. It works only on the computer that runs the app. **Manage usage** below the chat shows what it uses |
+| OpenAI | An API key from the [OpenAI Platform](https://platform.openai.com/api-keys), paid by use. A ChatGPT plan does not include it |
+| OpenRouter | **Log in with OpenRouter**, or an API key from [OpenRouter](https://openrouter.ai/keys). It has models of many companies, paid from your credits there. The login creates a key in your OpenRouter account that stays there until you delete it |
 
-The key is checked, stored encrypted, and never shown again. The provider bills what the chat uses.
+Keys and logins are stored encrypted and never shown again. You can connect several providers and choose the model for each new chat.
+**Disconnect** in the panel deletes the key or login.
 
 - **It asks before it deletes.** A box in the chat lists the requests with **Delete** and **Keep**. The server
   deletes nothing without that click, whatever the AI says.

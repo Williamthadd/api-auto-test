@@ -1,13 +1,23 @@
-import { useQueries, useQuery } from '@tanstack/react-query';
+import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useMatch } from 'react-router';
+import { ApiError } from '../../api/client';
 import { fetchAiModels, fetchAiProviders, fetchFlows } from '../../api/endpoints';
 import { qk } from '../../api/queryKeys';
 import type { AiModel, AiOpenItem, AiProvider } from '../../api/types';
 import { useWorkspaceUI, type AiModelChoice } from '../../store/workspace-ui';
 import { useTree } from '../workspace/hooks';
 
+const LOGIN_CHECK_MS = 1500;
+
 export function useAiProviders() {
-  return useQuery({ queryKey: qk.aiProviders, queryFn: fetchAiProviders, staleTime: 60_000 });
+  return useQuery({
+    queryKey: qk.aiProviders,
+    queryFn: fetchAiProviders,
+    staleTime: 60_000,
+    // The person logs in in another window, and only the server hears of it.
+    refetchInterval: ({ state }) =>
+      state.data?.some((p) => p.login?.waiting) ? LOGIN_CHECK_MS : false,
+  });
 }
 
 /** What is open beside the chat: "this request" in a message means it. */
@@ -43,11 +53,22 @@ export function useModels(providers: readonly AiProvider[]): {
   groups: ModelGroup[];
   choice: AiModelChoice | null;
 } {
+  const qc = useQueryClient();
   const connected = providers.filter((p) => p.connection !== null);
   const results = useQueries({
     queries: connected.map((p) => ({
       queryKey: qk.aiModels(p.id, p.connection?.connectedAt ?? ''),
-      queryFn: () => fetchAiModels(p.id),
+      queryFn: async () => {
+        try {
+          return await fetchAiModels(p.id);
+        } catch (e) {
+          // A login that has ended is no connection any more.
+          if (e instanceof ApiError && e.code === 'ai_key_rejected') {
+            void qc.invalidateQueries({ queryKey: qk.aiProviders });
+          }
+          throw e;
+        }
+      },
       staleTime: 10 * 60_000,
       retry: false,
     })),

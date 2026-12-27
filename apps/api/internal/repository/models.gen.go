@@ -1281,6 +1281,17 @@ type AiConnection struct {
 	UpdatedAt  time.Time
 }
 
+type AiRegistration struct {
+	UserID    uint64
+	Provider  string
+	HostID    string
+	ClientID  string
+	Subject   string
+	Account   string
+	CreatedAt time.Time
+	UpdatedAt time.Time
+}
+
 type AuditLog struct {
 	ID          uint64
 	WorkspaceID sql.NullInt64

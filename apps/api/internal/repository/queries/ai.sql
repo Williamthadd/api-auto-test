@@ -17,6 +17,17 @@ UPDATE ai_connections SET ciphertext = ?, nonce = ?, key_version = ?, updated_at
 -- name: DeleteAIConnection :execrows
 DELETE FROM ai_connections WHERE user_id = ? AND provider = ?;
 
+-- name: CreateAIRegistration :exec
+-- Keeps one that exists.
+INSERT INTO ai_registrations (user_id, provider, host_id) VALUES (?, ?, ?)
+ON DUPLICATE KEY UPDATE updated_at = updated_at;
+
+-- name: GetAIRegistration :one
+SELECT host_id, client_id, subject, account FROM ai_registrations WHERE user_id = ? AND provider = ?;
+
+-- name: SaveAIRegistration :exec
+UPDATE ai_registrations SET client_id = ?, subject = ?, account = ? WHERE user_id = ? AND provider = ?;
+
 -- name: ListAIConnectionsNeedingRotation :many
 SELECT id, user_id, ciphertext, nonce, key_version FROM ai_connections
 WHERE key_version <> sqlc.arg('current_version') AND id > sqlc.arg('after_id')

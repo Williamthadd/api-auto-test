@@ -156,6 +156,9 @@ have not been checked.
 | The same tools and limits as the MCP server: nothing is sent or run, credentials are hidden, every call is recorded | `mcpserver.Local`, `TestMCPCannotSend` |
 | Nothing is deleted before the person has pressed the button for exactly that; enforced by the server | `mcpserver/server.go`, `TestLocalAsksBeforeEveryDelete`, `TestAIChatDeletesOnlyWhenConfirmed` |
 | Provider keys: encrypted (AAD = purpose + user), never in a response, log, audit entry or prompt; never sent on to a redirect | `service/ai.go`, `internal/ai`, `assertKeyHidden` |
+| Logins at ChatGPT and OpenRouter: PKCE, a one-time `state` that is known only to the browser that was sent there, 15 minutes; ID token checked (signature, issuer, audience, nonce, expiry); the page that takes the code shows nothing from the address and is not in the access log of nginx | `aichat/login.go`, `ai/chatgpt.go`, `TestAILoginProblems` |
+| A login leads back only to this computer or over https. ChatGPT is not offered in production | `aichat/login.go`, `cmd/api/main.go` |
+| Refresh tokens work once: they are renewed one at a time and replaced in the database; a login that has ended is removed | `aichat/login.go`, `TestAILoginRenewed` |
 | Tokens that a person pastes into the chat are replaced by a mark if they are recognized, before they are stored or sent | `mcpserver.HideCredentials` |
 | Chats belong to one user in one workspace; others get 404 | `queries/ai.sql`, `TestAIChatCreates` |
 

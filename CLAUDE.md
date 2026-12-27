@@ -32,7 +32,7 @@ apps/api/            Go module github.com/williamthadd/api-auto-test/apps/api
   internal/authn     app authentication (dev mode; OIDC in phase 8)
   internal/httpapi   Gin router, middleware, handlers   (named httpapi, not http — see decisions)
   internal/mcpserver MCP server for AI tools at /api/mcp: tools, hiding of credentials, activity log (service side: agent.go, mcp_activity.go)
-  internal/ai        clients for AI providers (Claude) behind one interface; aitest/ has fake providers
+  internal/ai        clients for AI providers (Claude; OpenAI, ChatGPT, OpenRouter) behind one interface, and their logins; aitest/ has fake providers
   internal/aichat    the AI chat: the loop between the provider and the tools of mcpserver.Local
   internal/database  MySQL open (safe DSN defaults) + migrator
   internal/queue     Redis: job lists, run events pub/sub, abort control, debug results, worker registry
@@ -139,10 +139,11 @@ MySQL 3307, Redis 6390. Vite proxies `/api` → API, so the browser sees one ori
   Every call is recorded by `server.record` (`activity.go`) before it runs. A new tool needs an entry in `toolActions`, takes its workspace
   from `callFrom(ctx).workspace()`, and calls `c.done(...)` as soon as its work is committed; a new request field needs one in `requestFields`.
   Automation tests are lists of steps for the AI; `flows.go` turns them into boxes and lines and back.
-- **AI chat** (`internal/aichat`, `features/ai-chat`; D124–D130): it has only the tools of the MCP server, through `mcpserver.Local`. A tool
+- **AI chat** (`internal/aichat`, `features/ai-chat`; D124–D134): it has only the tools of the MCP server, through `mcpserver.Local`. A tool
   that deletes must stop until the person has approved that call (`s.local.ask`); `TestLocalAsksBeforeEveryDelete` covers
   every tool with `domain.MCPDelete`. What a provider gets may only grow: never change or reorder stored entries, and give
   every call a result. Provider credentials leave `service.AICredential` only for `internal/ai`.
+  Get the token of a provider with `Engine.token`, which renews logins; never renew one elsewhere (D134).
 - **Bodies from a file** (`features/file-body`; D110–D115): everything happens in the browser, and the API sees normal Sends with
   `literalBody: true`. `sandbox/runner.js` and `harness.py` are fixed code loaded as text (`?raw`): the script and rows arrive as data,
   and the frame's policy (`runScript.ts`) must never allow a connection. Cells follow openpyxl. jsdom cannot run the sandbox:

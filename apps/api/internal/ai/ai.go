@@ -4,11 +4,13 @@
 package ai
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"net"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 )
@@ -82,6 +84,20 @@ type Event struct {
 type Model struct {
 	ID   string `json:"id"`
 	Name string `json:"name"`
+}
+
+// sortByName sorts models by name, with the recommended one first.
+func sortByName(models []Model, first string) {
+	slices.SortStableFunc(models, func(a, b Model) int {
+		return cmp.Or(cmp.Compare(btoi(b.ID == first), btoi(a.ID == first)), cmp.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name)))
+	})
+}
+
+func btoi(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
 }
 
 // Client is a provider. token is an API key or an access token.

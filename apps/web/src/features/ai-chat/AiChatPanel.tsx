@@ -5,7 +5,15 @@ import { ApiError } from '../../api/client';
 import { deleteAiChat, fetchAiChat, fetchAiChats } from '../../api/endpoints';
 import { qk } from '../../api/queryKeys';
 import type { AiChatWithEntries, AiProvider } from '../../api/types';
-import { Button, ErrorAlert, Select, Spinner, Textarea } from '../../components/ui';
+import {
+  Button,
+  ErrorAlert,
+  ExternalLink,
+  Modal,
+  Select,
+  Spinner,
+  Textarea,
+} from '../../components/ui';
 import { useWorkspaceUI } from '../../store/workspace-ui';
 import { useCanEdit } from '../workspace/hooks';
 import { AssistantEntry, ConfirmDelete, LiveEntry, ResultEntry, UserEntry } from './Entries';
@@ -14,6 +22,7 @@ import { Providers } from './Providers';
 import { decide, send, setTyped, showChat, stop, useAiChat } from './session';
 
 const BUSY_REFRESH_MS = 2000;
+const chatGPTUsage = 'https://chatgpt.com/settings/usage';
 
 const examples = [
   'Add a GET request for https://example.com/users to a new collection “Users”',
@@ -56,7 +65,34 @@ export function AiChatPanel({
         ) : (
           <Chat key={ws} workspaceId={ws} providers={providers.data} />
         ))}
+      {providers.data?.some((p) => p.id === 'chatgpt' && p.connection) && <ChatGPTNotice />}
     </>
+  );
+}
+
+/** Shown once, after the first login with ChatGPT. */
+function ChatGPTNotice() {
+  const noted = useAiChat((s) => s.planNoted);
+  if (noted) return null;
+  const close = () => {
+    useAiChat.setState({ planNoted: true });
+  };
+  return (
+    <Modal
+      title="You're using your ChatGPT plan"
+      onClose={close}
+      footer={
+        <Button variant="primary" onClick={close}>
+          Got it
+        </Button>
+      }
+    >
+      <p className="text-sm">
+        What the AI does in this chat uses your ChatGPT plan or credits. You can see how much, and
+        set a limit, in the ChatGPT settings:{' '}
+        <ExternalLink href={chatGPTUsage}>Manage usage</ExternalLink>
+      </p>
+    </Modal>
   );
 }
 
@@ -337,6 +373,7 @@ function Composer({
   };
   const failed = groups.find((g) => g.error !== null);
   const provider = providers.find((p) => p.id === chat?.provider);
+  const usesPlan = (chatId === null ? choice?.provider : chat?.provider) === 'chatgpt';
 
   return (
     <form
@@ -428,6 +465,12 @@ function Composer({
           </Button>
         )}
       </div>
+      {usesPlan && (
+        <p className="flex justify-between gap-2 text-xs text-zinc-500">
+          Using ChatGPT plan
+          <ExternalLink href={chatGPTUsage}>Manage usage</ExternalLink>
+        </p>
+      )}
     </form>
   );
 }

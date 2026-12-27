@@ -11,7 +11,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -38,7 +40,10 @@ type Store interface {
 	AIConnections(ctx context.Context, userID uint64) ([]domain.AIConnection, error)
 	SaveAIConnection(ctx context.Context, userID uint64, ip string, c domain.AIConnection, credential []byte) error
 	AICredential(ctx context.Context, userID uint64, p domain.AIProvider) ([]byte, error)
+	RenewAICredential(ctx context.Context, userID uint64, p domain.AIProvider, credential []byte) error
 	DeleteAIConnection(ctx context.Context, userID uint64, ip string, p domain.AIProvider) error
+	AIRegistration(ctx context.Context, userID uint64, p domain.AIProvider) (service.AIRegistration, error)
+	SaveAIRegistration(ctx context.Context, userID uint64, p domain.AIProvider, r service.AIRegistration) error
 
 	CreateAIChat(ctx context.Context, a domain.Actor, c service.StoredAIChat) (uint64, error)
 	ListAIChats(ctx context.Context, a domain.Actor) ([]domain.AIChat, error)
@@ -59,6 +64,9 @@ type Engine struct {
 	logger  *slog.Logger
 	ctx     context.Context // ends when the app stops
 	stop    context.CancelFunc
+
+	logins   logins
+	renewing sync.Mutex // a login can only be renewed once at a time
 }
 
 // New returns an Engine for the given providers.
@@ -78,10 +86,17 @@ type Provider struct {
 	Name       string               `json:"name"`
 	Methods    []string             `json:"methods"` // how it can be connected
 	Connection *domain.AIConnection `json:"connection"`
+	// Account is who was logged in last, if a login is remembered.
+	Account string `json:"account"`
+	// Login is the login that was started last, until it has worked.
+	Login *LoginState `json:"login"`
 }
 
 var providers = []Provider{
 	{ID: domain.AIClaude, Name: "Claude", Methods: []string{domain.AIMethodKey}},
+	{ID: domain.AIChatGPT, Name: "ChatGPT", Methods: []string{domain.AIMethodLogin}},
+	{ID: domain.AIOpenAI, Name: "OpenAI", Methods: []string{domain.AIMethodKey}},
+	{ID: domain.AIOpenRouter, Name: "OpenRouter", Methods: []string{domain.AIMethodLogin, domain.AIMethodKey}},
 }
 
 // Providers lists the providers, with the user's connections.
@@ -100,6 +115,14 @@ func (e *Engine) Providers(ctx context.Context, userID uint64) ([]Provider, erro
 				p.Connection = &c
 			}
 		}
+		if p.ID == domain.AIChatGPT && p.Connection == nil {
+			r, err := e.store.AIRegistration(ctx, userID, p.ID)
+			if err != nil {
+				return nil, err
+			}
+			p.Account = r.Account
+		}
+		p.Login = e.logins.state(userID, p.ID)
 		out = append(out, p)
 	}
 	return out, nil
@@ -115,7 +138,8 @@ func (e *Engine) client(p domain.AIProvider) (ai.Client, error) {
 
 // credential is what is stored, encrypted, of a connection.
 type credential struct {
-	Key string `json:"key,omitempty"`
+	Key   string      `json:"key,omitempty"`
+	Login *ai.Session `json:"login,omitempty"`
 }
 
 // ConnectKey checks an API key with the provider and stores it.
@@ -123,6 +147,9 @@ func (e *Engine) ConnectKey(ctx context.Context, user domain.User, ip string, p 
 	client, err := e.client(p)
 	if err != nil {
 		return err
+	}
+	if !hasMethod(p, domain.AIMethodKey) {
+		return domain.Invalid("key", "is not possible here; log in instead")
 	}
 	key = strings.TrimSpace(key)
 	if key == "" || len(key) > maxKeyBytes || strings.ContainsFunc(key, func(r rune) bool { return r > unicode.MaxASCII || !unicode.IsGraphic(r) || r == ' ' }) {
@@ -139,12 +166,35 @@ func (e *Engine) ConnectKey(ctx context.Context, user domain.User, ip string, p 
 	if err != nil {
 		return fmt.Errorf("encode credential: %w", err)
 	}
-	return e.store.SaveAIConnection(ctx, user.ID, ip, domain.AIConnection{Provider: p, Method: domain.AIMethodKey}, b)
+	if err := e.store.SaveAIConnection(ctx, user.ID, ip, domain.AIConnection{Provider: p, Method: domain.AIMethodKey}, b); err != nil {
+		return err
+	}
+	e.logins.drop(user.ID, p)
+	return nil
 }
 
-// Disconnect forgets the key or login of a provider.
-func (e *Engine) Disconnect(ctx context.Context, user domain.User, ip string, p domain.AIProvider) error {
-	return e.store.DeleteAIConnection(ctx, user.ID, ip, p)
+func hasMethod(id domain.AIProvider, method string) bool {
+	return slices.ContainsFunc(providers, func(p Provider) bool { return p.ID == id && slices.Contains(p.Methods, method) })
+}
+
+// Disconnect forgets the key or login of a provider. ended is false if the provider
+// could not be told that the person has logged out.
+func (e *Engine) Disconnect(ctx context.Context, user domain.User, ip string, p domain.AIProvider) (ended bool, err error) {
+	e.renewing.Lock() // a renewed login would be stored again
+	defer e.renewing.Unlock()
+	ended = true
+	client, _ := e.client(p)
+	if login, ok := client.(ai.Login); ok {
+		if c, err := e.credential(ctx, user.ID, p); err == nil && c.Login != nil {
+			ctx, cancel := context.WithTimeout(ctx, endTime)
+			defer cancel()
+			if err := login.End(ctx, *c.Login); err != nil {
+				e.logger.WarnContext(ctx, "not logged out at the ai provider", "provider", p, "error", err)
+				ended = false
+			}
+		}
+	}
+	return ended, e.store.DeleteAIConnection(context.WithoutCancel(ctx), user.ID, ip, p)
 }
 
 // Models lists the models of a connected provider.
@@ -155,26 +205,25 @@ func (e *Engine) Models(ctx context.Context, userID uint64, p domain.AIProvider)
 	}
 	token, err := e.token(ctx, userID, p)
 	if err != nil {
-		return nil, err
+		return nil, visible(err)
 	}
 	models, err := client.Models(ctx, token)
 	return models, visible(err)
 }
 
-// token returns what a request to the provider is signed with.
-func (e *Engine) token(ctx context.Context, userID uint64, p domain.AIProvider) (string, error) {
+func (e *Engine) credential(ctx context.Context, userID uint64, p domain.AIProvider) (credential, error) {
 	b, err := e.store.AICredential(ctx, userID, p)
 	if errors.Is(err, domain.ErrNotFound) {
-		return "", domain.Conflict("this provider is not connected; connect it first")
+		return credential{}, domain.Conflict("this provider is not connected; connect it first")
 	}
 	if err != nil {
-		return "", err
+		return credential{}, err
 	}
 	var c credential
 	if err := json.Unmarshal(b, &c); err != nil {
-		return "", errors.New("the stored credential of an ai provider cannot be read") // the error could quote it
+		return credential{}, errors.New("the stored credential of an ai provider cannot be read") // the error could quote it
 	}
-	return c.Key, nil
+	return c, nil
 }
 
 // visible turns an error of a provider into one that the person gets to see.
@@ -225,7 +274,7 @@ func (e *Engine) Create(ctx context.Context, w Who, p domain.AIProvider, model, 
 		return Chat{}, err
 	}
 	if _, err := e.token(ctx, w.Actor.UserID, p); err != nil {
-		return Chat{}, err
+		return Chat{}, visible(err)
 	}
 	instructions, tools, err := e.tools.Describe(ctx)
 	if err != nil {

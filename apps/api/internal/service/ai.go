@@ -2,8 +2,10 @@ package service
 
 import (
 	"context"
+	"crypto/rand"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 
@@ -61,6 +63,64 @@ func (s *Service) AICredential(ctx context.Context, userID uint64, p domain.AIPr
 		return nil, fmt.Errorf("decrypt ai connection %d: %w", row.ID, err)
 	}
 	return out, nil
+}
+
+// RenewAICredential replaces the credential of a login that goes on. It is no
+// change of the user, so it is not audited.
+func (s *Service) RenewAICredential(ctx context.Context, userID uint64, p domain.AIProvider, credential []byte) error {
+	sealed, err := s.keyring.Encrypt(credential, secrets.UserAAD(aadAIConnection, userID))
+	if err != nil {
+		return err
+	}
+	return s.store.Tx(ctx, func(q *repository.Queries) error {
+		row, err := q.GetAIConnection(ctx, repository.GetAIConnectionParams{UserID: userID, Provider: string(p)})
+		if err != nil {
+			return lookup(err, "connection")
+		}
+		n, err := q.UpdateAICredential(ctx, repository.UpdateAICredentialParams{Ciphertext: sealed.Ciphertext, Nonce: sealed.Nonce, KeyVersion: sealed.KeyVersion, ID: row.ID})
+		return affected(n, err, "connection")
+	})
+}
+
+// AIRegistration is how a provider knows this app, which is no credential.
+type AIRegistration struct {
+	HostID   string
+	ClientID string // empty before the first login
+	Subject  string
+	Account  string
+}
+
+// AIRegistration returns the registration of the app for a user, and creates its
+// host id the first time.
+func (s *Service) AIRegistration(ctx context.Context, userID uint64, p domain.AIProvider) (AIRegistration, error) {
+	key := repository.GetAIRegistrationParams{UserID: userID, Provider: string(p)}
+	r, err := s.store.GetAIRegistration(ctx, key)
+	if errors.Is(err, sql.ErrNoRows) {
+		if err = s.store.CreateAIRegistration(ctx, repository.CreateAIRegistrationParams{UserID: userID, Provider: string(p), HostID: "urn:uuid:" + newUUID()}); err == nil {
+			r, err = s.store.GetAIRegistration(ctx, key)
+		}
+	}
+	if err != nil {
+		return AIRegistration{}, fmt.Errorf("registration at ai provider: %w", err)
+	}
+	return AIRegistration(r), nil
+}
+
+// SaveAIRegistration keeps what the provider answered to a login. The host id stays.
+func (s *Service) SaveAIRegistration(ctx context.Context, userID uint64, p domain.AIProvider, r AIRegistration) error {
+	if err := s.store.SaveAIRegistration(ctx, repository.SaveAIRegistrationParams{ClientID: r.ClientID, Subject: r.Subject, Account: r.Account,
+		UserID: userID, Provider: string(p)}); err != nil {
+		return fmt.Errorf("store registration at ai provider: %w", err)
+	}
+	return nil
+}
+
+// newUUID returns a random UUID (version 4).
+func newUUID() string {
+	var b [16]byte
+	_, _ = rand.Read(b[:]) // it never fails
+	b[6], b[8] = b[6]&0x0f|0x40, b[8]&0x3f|0x80
+	return fmt.Sprintf("%x-%x-%x-%x-%x", b[:4], b[4:6], b[6:8], b[8:10], b[10:])
 }
 
 // DeleteAIConnection forgets the credential of a provider.
